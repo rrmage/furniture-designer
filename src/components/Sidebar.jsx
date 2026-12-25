@@ -1,23 +1,61 @@
-import { Accordion, Card, Button, ListGroup, Form } from 'react-bootstrap';
+import { useState } from 'react';
+import {
+  Box,
+  ChevronDown,
+  ChevronRight,
+  ChevronsLeft,
+  Cylinder,
+  Hexagon,
+  LayoutGrid,
+  Lightbulb,
+  Octagon,
+  Shapes,
+  Square,
+  Triangle,
+} from 'lucide-react';
 import { useStore } from '../store/useStore';
 import { FURNITURE_CATALOG } from '../utils/catalog';
 import { PRIMITIVES } from '../utils/primitives';
 import { getActiveRoom } from '../utils/rooms';
 import FurnitureIcon from './FurnitureIcon';
+import PaletteSelector from './PaletteSelector';
+
+const getPrimitiveIcon = (type) => {
+  switch (type) {
+    case 'cylinder':
+      return <Cylinder className="h-4 w-4" />;
+    case 'cone':
+    case 'pyramid':
+      return <Triangle className="h-4 w-4" />;
+    case 'sphere':
+    case 'hemisphere':
+      return <Octagon className="h-4 w-4" />;
+    case 'torus':
+    case 'arch':
+      return <Hexagon className="h-4 w-4" />;
+    case 'plane':
+      return <Square className="h-4 w-4" />;
+    default:
+      return <Box className="h-4 w-4" />;
+  }
+};
 
 function Sidebar({ onCollapse }) {
-  const { addFurniture, addFurnitureToActiveRoom, rooms, activeRoomId, editMode } = useStore();
+  const { addFurniture, addFurnitureToActiveRoom, addOpeningToActiveRoom, rooms, activeRoomId, editMode } = useStore();
   const activeRoom = getActiveRoom(rooms, activeRoomId) || rooms[0];
+  const [openCategory, setOpenCategory] = useState(FURNITURE_CATALOG[0]?.category || '');
 
   const handleDragStart = (e, item) => {
     e.dataTransfer.effectAllowed = 'copy';
     e.dataTransfer.setData('application/json', JSON.stringify(item));
   };
 
-  // Clicking a card (or pressing Enter/Space on it) adds the item to the
-  // active room — a fallback for when dragging onto the canvas is awkward.
   const handleAddClick = (item) => {
-    addFurnitureToActiveRoom(item);
+    if (item.isOpening) {
+      addOpeningToActiveRoom(item);
+    } else {
+      addFurnitureToActiveRoom(item);
+    }
   };
 
   const handleItemKeyDown = (e, item) => {
@@ -28,80 +66,109 @@ function Sidebar({ onCollapse }) {
   };
 
   return (
-    <div className="sidebar">
-      <div className="panel-header">
-        <h5>🪑 Furniture Catalog</h5>
+    <aside className="studio-scroll flex w-[276px] shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white">
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <LayoutGrid className="h-4 w-4 shrink-0 text-slate-500" />
+          <h2 className="truncate text-xs font-semibold text-slate-900 tracking-tight">Catalog</h2>
+        </div>
         {onCollapse && (
           <button
             type="button"
-            className="panel-collapse-btn"
             onClick={onCollapse}
-            title="Hide furniture catalog"
-            aria-label="Hide furniture catalog"
+            title="Hide catalog"
+            aria-label="Hide catalog"
+            className="rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
           >
-            «
+            <ChevronsLeft className="h-4 w-4" />
           </button>
         )}
       </div>
-      <p className="text-muted small mb-3">
-        Drag items to the canvas, or click one to add it to the active room
-      </p>
 
-      <Accordion defaultActiveKey="0" flush>
-        {FURNITURE_CATALOG.map((category, idx) => (
-          <Accordion.Item eventKey={idx.toString()} key={category.category}>
-            <Accordion.Header>{category.category}</Accordion.Header>
-            <Accordion.Body>
-              <ListGroup variant="flush">
-                {category.items.map((item) => (
-                  <ListGroup.Item
-                    key={item.name}
-                    className="furniture-item border-0 px-0"
-                    draggable
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Add ${item.name} to the active room, or drag it onto the plan`}
-                    title={`Click to add to ${activeRoom?.name || 'the active room'}, or drag to place it`}
-                    onClick={() => handleAddClick(item)}
-                    onKeyDown={(e) => handleItemKeyDown(e, item)}
-                    onDragStart={(e) => handleDragStart(e, item)}
-                  >
-                    <Card className="mb-2">
-                      <Card.Body className="p-2">
-                        <div className="d-flex align-items-center">
-                          <FurnitureIcon type={item.type} color={item.color} size={44} />
-                          <div className="ms-2" style={{ minWidth: 0 }}>
-                            <Card.Title className="mb-0 small fw-bold">{item.name}</Card.Title>
-                            <Card.Text className="mb-0 small text-muted">
-                              {item.width} × {item.depth} × {item.height} cm
-                            </Card.Text>
-                            <Card.Text className="mb-0 small text-primary fw-bold">
-                              ${item.price}
-                            </Card.Text>
+      <div className="flex-1 space-y-3 p-3">
+        <p className="text-[11px] leading-relaxed text-slate-500 px-0.5">
+          Drag onto the canvas or click to place in <span className="font-medium text-slate-700">{activeRoom?.name || 'active room'}</span>.
+        </p>
+
+        <PaletteSelector />
+
+        <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+          {FURNITURE_CATALOG.map((category) => {
+            const isOpen = openCategory === category.category;
+            return (
+              <div key={category.category}>
+                <button
+                  type="button"
+                  onClick={() => setOpenCategory(isOpen ? '' : category.category)}
+                  aria-expanded={isOpen}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-slate-50"
+                >
+                  <span className="text-xs font-semibold text-slate-800">{category.category}</span>
+                  <span className="flex items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
+                    <span>{category.items.length}</span>
+                    {isOpen ? (
+                      <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                    )}
+                  </span>
+                </button>
+
+                {isOpen && (
+                  <div className="space-y-1.5 border-t border-slate-100 p-2 bg-slate-50/50">
+                    {category.items.map((item) => (
+                      <div
+                        key={item.name}
+                        draggable
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Add ${item.name} to the active room, or drag it onto the plan`}
+                        title={
+                          item.isOpening
+                            ? `Click to add to ${activeRoom?.name || 'the active room'}, or drag near any wall or partition`
+                            : `Click to add to ${activeRoom?.name || 'the active room'}, or drag to place`
+                        }
+                        onClick={() => handleAddClick(item)}
+                        onKeyDown={(e) => handleItemKeyDown(e, item)}
+                        onDragStart={(e) => handleDragStart(e, item)}
+                        className="group flex cursor-grab items-center gap-2.5 rounded-md border border-slate-200 bg-white p-2 transition-all hover:border-slate-300 hover:shadow-[0_1px_4px_rgba(15,23,42,0.06)] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/35"
+                      >
+                        <div className="shrink-0 rounded bg-slate-50 p-1 border border-slate-100">
+                          <FurnitureIcon type={item.type} color={item.color} size={38} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
+                            {item.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                            {item.isOpening
+                              ? `${item.width}×${item.height} cm${item.sillHeight > 0 ? ` · sill ${item.sillHeight}` : ''}`
+                              : `${item.width}×${item.depth}×${item.height} cm`}
+                          </div>
+                          <div className="text-[11px] font-semibold text-slate-800 font-mono tabular-nums">
+                            ${item.price}
                           </div>
                         </div>
-                      </Card.Body>
-                    </Card>
-                  </ListGroup.Item>
-                ))}
-              </ListGroup>
-            </Accordion.Body>
-          </Accordion.Item>
-        ))}
-      </Accordion>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
-      {editMode && (
-        <Card className="mt-3">
-          <Card.Header className="fw-bold">🔷 Primitives</Card.Header>
-          <Card.Body>
-            <div className="d-flex flex-wrap gap-2">
+        {editMode && (
+          <section className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+              <Shapes className="h-3.5 w-3.5 text-slate-500" />
+              <span>Primitives</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
               {PRIMITIVES.map((prim) => (
-                <Button
+                <button
                   key={prim.type}
-                  variant="outline-secondary"
-                  size="sm"
-                  className="d-flex flex-column align-items-center p-2"
-                  style={{ width: '70px', height: '80px' }}
+                  type="button"
                   onClick={() => {
                     const room = activeRoom || { x: 0, y: 0, width: 500, depth: 400 };
                     const centerX = room.x + room.width / 2 - prim.width / 2;
@@ -114,31 +181,33 @@ function Sidebar({ onCollapse }) {
                       isPrimitive: true,
                     });
                   }}
+                  className="flex flex-col items-center justify-center gap-1 rounded-md border border-slate-200 bg-slate-50/70 px-1.5 py-2 text-slate-700 transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-900"
                 >
-                  <span style={{ fontSize: '20px' }}>{prim.icon}</span>
-                  <span style={{ fontSize: '10px' }}>{prim.name}</span>
-                </Button>
+                  {getPrimitiveIcon(prim.type)}
+                  <span className="text-[10px] font-medium truncate max-w-full">{prim.name}</span>
+                </button>
               ))}
             </div>
-            <Form.Text className="text-muted mt-2 d-block">
-              Click to add a primitive to the center of the active room
-            </Form.Text>
-          </Card.Body>
-        </Card>
-      )}
+            <p className="text-[11px] text-slate-500">
+              Click to add a geometric primitive to the center of the active room.
+            </p>
+          </section>
+        )}
 
-      <div className="mt-3 p-3 bg-light rounded">
-        <h6 className="small fw-bold mb-2">💡 Tips:</h6>
-        <ul className="small text-muted mb-0 ps-3">
-          <li>Drag furniture onto the canvas, or click it to add to the active room</li>
-          <li>Click to select, Shift/Ctrl+click to multi-select</li>
-          <li>Turn on Edit Mode to drag items in 3D</li>
-          <li>Open the room bar to add or edit rooms</li>
-          <li>Use the properties panel to customize</li>
-          <li>Your project is saved automatically in this browser</li>
-        </ul>
+        <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-3">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-800">
+            <Lightbulb className="h-3.5 w-3.5 text-slate-500" />
+            <span>Quick Tips</span>
+          </div>
+          <ul className="space-y-1 text-[11px] leading-snug text-slate-500 list-disc pl-4">
+            <li>Drag items to place, or click to add to the active room</li>
+            <li>Shift or Ctrl+click to select multiple items</li>
+            <li>Enable Edit Mode to drag directly in 3D</li>
+            <li>Changes autosave locally in IndexedDB</li>
+          </ul>
+        </div>
       </div>
-    </div>
+    </aside>
   );
 }
 

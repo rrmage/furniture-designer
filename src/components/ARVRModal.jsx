@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Badge, Button, Col, Modal, Row } from 'react-bootstrap';
+import { Box, Eye, Footprints, Glasses, Smartphone } from 'lucide-react';
+import { StudioAlert, StudioButton, StudioModal } from './ui/StudioPrimitives';
 
 function ARVRModal({
   show,
@@ -39,121 +40,107 @@ function ARVRModal({
   }, [show]);
 
   return (
-    <Modal show={show} onHide={onHide} centered size="lg">
-      <Modal.Header closeButton>
-        <Modal.Title>🥽 AR / VR Viewing</Modal.Title>
-      </Modal.Header>
+    <StudioModal
+      show={show}
+      onHide={onHide}
+      size="lg"
+      title={
+        <>
+          <Glasses className="h-4 w-4 text-slate-500" />
+          <span>AR &amp; VR Viewing</span>
+        </>
+      }
+      subtitle="Step inside your designed space at true scale, launch WebXR, or export 1:1 metre-scaled 3D models."
+      footer={<StudioButton variant="primary" onClick={onHide}>Close</StudioButton>}
+    >
+      <div className="space-y-3">
+        {error && <StudioAlert variant="danger">{error}</StudioAlert>}
 
-      <Modal.Body>
-        {error && <Alert variant="danger" className="py-2 small">{error}</Alert>}
-
-        <p className="text-muted small mb-3">
-          Step inside your designed space at true human scale, launch a WebXR headset or live AR session on supported devices, or export a 1:1 metre-scaled 3D model for mobile AR Quick Look.
-        </p>
-
-        <Row className="g-3">
-          <Col md={12}>
-            <div className="arvr-option-card is-featured">
-              <div className="d-flex flex-wrap justify-content-between align-items-start gap-2">
-                <div>
-                  <div className="fw-bold d-flex align-items-center gap-2">
-                    🚶 First-Person Room Walkthrough
-                    <Badge bg="success">All Devices</Badge>
-                  </div>
-                  <div className="small text-muted mt-1">
-                    Explore inside your room at eye level with enclosed walls and ceilings. Drag to look around, move with <strong>WASD / Arrow keys</strong>, and press <strong>Q / E</strong> to adjust height.
-                  </div>
-                </div>
-                <Button variant="primary" size="sm" onClick={onEnterWalkthrough}>
-                  Enter Walkthrough
-                </Button>
-              </div>
+        <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 max-w-lg">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+              <Footprints className="h-4 w-4 text-blue-700" />
+              <span>First-Person Walkthrough</span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="font-medium text-emerald-700">All devices</span>
             </div>
-          </Col>
+            <p className="text-xs leading-relaxed text-slate-600">
+              Explore inside your room at eye level with enclosed walls and ceilings. Drag to look around, move with <strong className="font-semibold text-slate-800">WASD / Arrows</strong>, and press <strong className="font-semibold text-slate-800">Q / E</strong> to adjust height.
+            </p>
+          </div>
+          <StudioButton variant="accent" size="md" onClick={onEnterWalkthrough}>
+            <Eye className="h-3.5 w-3.5" />
+            <span>Enter Walkthrough</span>
+          </StudioButton>
+        </div>
 
-          <Col md={6}>
-            <div className="arvr-option-card h-100 d-flex flex-column">
-              <div className="fw-bold d-flex align-items-center justify-content-between gap-2">
-                <span>🥽 WebXR Headset (VR)</span>
-                <Badge bg={xrSupport.vr ? 'success' : 'secondary'}>
-                  {!xrSupport.checked ? 'Checking…' : xrSupport.vr ? 'Supported' : 'No Headset'}
-                </Badge>
-              </div>
-              <div className="small text-muted mt-1 mb-3 flex-grow-1">
-                Opens an immersive 1:1 scale VR session on WebXR headsets such as Meta Quest, Apple Vision Pro, or PC VR browsers.
-              </div>
-              <Button
-                variant={xrSupport.vr ? 'primary' : 'outline-secondary'}
-                size="sm"
-                disabled={!xrSupport.vr || Boolean(busyAction)}
-                onClick={() => onEnterXR('immersive-vr')}
-              >
-                {busyAction === 'vr' ? 'Starting VR…' : 'Launch VR Session'}
-              </Button>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="flex flex-col rounded-lg border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-900">
+                <Glasses className="h-4 w-4 text-slate-500" />
+                <span>WebXR Headset (VR)</span>
+              </span>
+              <span className={`text-[11px] font-medium ${xrSupport.vr ? 'text-emerald-700' : 'text-slate-400'}`}>
+                {!xrSupport.checked ? 'Checking…' : xrSupport.vr ? 'Supported' : 'No headset'}
+              </span>
             </div>
-          </Col>
+            <p className="mt-1.5 mb-3 flex-1 text-xs leading-relaxed text-slate-500">
+              Immersive 1:1 VR session on WebXR headsets such as Meta Quest, Vision Pro, or PC VR browsers.
+            </p>
+            <StudioButton
+              variant={xrSupport.vr ? 'primary' : 'secondary'}
+              disabled={!xrSupport.vr || Boolean(busyAction)}
+              onClick={() => onEnterXR('immersive-vr')}
+            >
+              {busyAction === 'vr' ? 'Starting VR…' : 'Launch VR Session'}
+            </StudioButton>
+          </div>
 
-          <Col md={6}>
-            <div className="arvr-option-card h-100 d-flex flex-column">
-              <div className="fw-bold d-flex align-items-center justify-content-between gap-2">
-                <span>📱 WebXR Live AR</span>
-                <Badge bg={xrSupport.ar ? 'success' : 'secondary'}>
-                  {!xrSupport.checked ? 'Checking…' : xrSupport.ar ? 'Supported' : 'Unavailable'}
-                </Badge>
-              </div>
-              <div className="small text-muted mt-1 mb-3 flex-grow-1">
-                Places your designed room over your camera feed at real-world metre scale on ARCore / WebXR-enabled phones and headsets.
-              </div>
-              <Button
-                variant={xrSupport.ar ? 'primary' : 'outline-secondary'}
-                size="sm"
-                disabled={!xrSupport.ar || Boolean(busyAction)}
-                onClick={() => onEnterXR('immersive-ar')}
-              >
-                {busyAction === 'ar' ? 'Starting AR…' : 'Launch Live AR'}
-              </Button>
+          <div className="flex flex-col rounded-lg border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-900">
+                <Smartphone className="h-4 w-4 text-slate-500" />
+                <span>WebXR Live AR</span>
+              </span>
+              <span className={`text-[11px] font-medium ${xrSupport.ar ? 'text-emerald-700' : 'text-slate-400'}`}>
+                {!xrSupport.checked ? 'Checking…' : xrSupport.ar ? 'Supported' : 'Unavailable'}
+              </span>
             </div>
-          </Col>
+            <p className="mt-1.5 mb-3 flex-1 text-xs leading-relaxed text-slate-500">
+              Places your room over your camera feed at real-world metre scale on ARCore / WebXR devices.
+            </p>
+            <StudioButton
+              variant={xrSupport.ar ? 'primary' : 'secondary'}
+              disabled={!xrSupport.ar || Boolean(busyAction)}
+              onClick={() => onEnterXR('immersive-ar')}
+            >
+              {busyAction === 'ar' ? 'Starting AR…' : 'Launch Live AR'}
+            </StudioButton>
+          </div>
+        </div>
 
-          <Col md={12}>
-            <div className="arvr-option-card">
-              <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
-                <div>
-                  <div className="fw-bold">📦 Mobile AR Model Export (1:1 Metre Scale)</div>
-                  <div className="small text-muted mt-1">
-                    Export the current room layout as <strong>.USDZ</strong> for Apple AR Quick Look (iPhone / iPad) or <strong>.GLB</strong> for Android Scene Viewer and external 3D/VR tools.
-                  </div>
-                </div>
-                <div className="d-flex flex-wrap gap-2">
-                  <Button
-                    variant="outline-primary"
-                    size="sm"
-                    disabled={Boolean(busyAction)}
-                    onClick={onExportUSDZ}
-                  >
-                    {busyAction === 'usdz' ? 'Exporting USDZ…' : 'Download .USDZ'}
-                  </Button>
-                  <Button
-                    variant="outline-primary"
-                    size="sm"
-                    disabled={Boolean(busyAction)}
-                    onClick={onExportGLB}
-                  >
-                    {busyAction === 'glb' ? 'Exporting GLB…' : 'Download .GLB'}
-                  </Button>
-                </div>
-              </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1 max-w-md">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
+              <Box className="h-4 w-4 text-slate-500" />
+              <span>Mobile AR Model Export (1:1 Scale)</span>
             </div>
-          </Col>
-        </Row>
-      </Modal.Body>
-
-      <Modal.Footer>
-        <Button variant="secondary" size="sm" onClick={onHide}>
-          Close
-        </Button>
-      </Modal.Footer>
-    </Modal>
+            <p className="text-xs leading-relaxed text-slate-500">
+              Export <strong className="font-semibold text-slate-700">.USDZ</strong> for Apple AR Quick Look or <strong className="font-semibold text-slate-700">.GLB</strong> for Android Scene Viewer and external 3D tools.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <StudioButton disabled={Boolean(busyAction)} onClick={onExportUSDZ}>
+              {busyAction === 'usdz' ? 'Exporting…' : 'Download .USDZ'}
+            </StudioButton>
+            <StudioButton disabled={Boolean(busyAction)} onClick={onExportGLB}>
+              {busyAction === 'glb' ? 'Exporting…' : 'Download .GLB'}
+            </StudioButton>
+          </div>
+        </div>
+      </div>
+    </StudioModal>
   );
 }
 

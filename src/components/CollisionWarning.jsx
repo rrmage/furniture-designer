@@ -1,3 +1,5 @@
+import { AlertTriangle } from 'lucide-react';
+
 const MAX_NAMES = 3;
 
 // Live warning banner shown over the 2D/3D canvas while dragged furniture
@@ -11,17 +13,17 @@ function CollisionWarning({ collisions }) {
 
   return (
     <div
-      className="collision-hint"
+      className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-amber-300 bg-amber-50/95 px-3 py-1.5 text-xs text-amber-900 shadow-md backdrop-blur-sm"
       role="status"
       aria-live="polite"
       data-collision-count={names.length}
     >
-      <span className="collision-hint-icon" aria-hidden="true">⚠️</span>
-      <span className="collision-hint-text">
-        <strong>
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+      <span>
+        <strong className="font-semibold">
           Overlap with {shown.join(', ')}{hidden > 0 ? ` +${hidden} more` : ''}
         </strong>
-        <span className="collision-hint-muted"> — move apart to clear</span>
+        <span className="text-amber-700"> — move apart to clear</span>
       </span>
     </div>
   );

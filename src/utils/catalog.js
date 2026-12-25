@@ -1,5 +1,20 @@
 export const FURNITURE_CATALOG = [
   {
+    category: 'Doors, Windows & Walls',
+    items: [
+      { name: 'Interior Door', type: 'door', kind: 'door', isOpening: true, width: 90, depth: 12, height: 210, sillHeight: 0, hinge: 'left', swing: 'in', openAngle: 65, price: 240, color: '#d4b896', frameColor: '#f4f1ea', leafColor: '#d4b896' },
+      { name: 'Double Door', type: 'double-door', kind: 'double-door', isOpening: true, width: 160, depth: 12, height: 210, sillHeight: 0, swing: 'in', openAngle: 55, price: 420, color: '#e7e1d7', frameColor: '#f4f1ea', leafColor: '#e7e1d7' },
+      { name: 'Sliding Door', type: 'sliding-door', kind: 'sliding-door', isOpening: true, width: 180, depth: 12, height: 215, sillHeight: 0, hinge: 'left', openAngle: 45, price: 540, color: '#cfe4f2', frameColor: '#2c3138', leafColor: '#cfe4f2' },
+      { name: 'Archway / Opening', type: 'opening', kind: 'opening', isOpening: true, width: 130, depth: 12, height: 220, sillHeight: 0, archTop: true, price: 180, color: '#e8e2d8', frameColor: '#e8e2d8', leafColor: '#e8e2d8' },
+      { name: 'Window', type: 'window', kind: 'window', isOpening: true, width: 140, depth: 12, height: 130, sillHeight: 85, price: 290, color: '#cde4f5', frameColor: '#f7f8fa', leafColor: '#cde4f5' },
+      { name: 'Panoramic Window', type: 'window-wide', kind: 'window-wide', isOpening: true, width: 220, depth: 12, height: 165, sillHeight: 45, price: 620, color: '#cde4f5', frameColor: '#2b3036', leafColor: '#cde4f5' },
+      { name: 'Partition Wall', type: 'partition', isPartition: true, matchRoomWall: true, width: 200, depth: 12, height: 270, price: 320, color: '#eee9e1', material: 'Plastic White' },
+      { name: 'Half Wall', type: 'half-wall', isPartition: true, matchRoomWall: true, width: 180, depth: 12, height: 115, price: 210, color: '#eee9e1', material: 'Plastic White' },
+      { name: 'Glass Loft Wall', type: 'glass-partition', isPartition: true, width: 200, depth: 8, height: 260, price: 680, color: '#2b3036', roughness: 0.25, metalness: 0.55 },
+      { name: 'Slat Divider', type: 'slat-partition', isPartition: true, width: 160, depth: 10, height: 260, price: 460, color: '#C4A574', material: 'Oak Wood' },
+    ]
+  },
+  {
     category: 'Seating',
     items: [
       { name: 'Sofa', type: 'sofa', width: 200, depth: 90, height: 80, price: 599, color: '#C8B79E', material: 'Fabric Oat' },

@@ -1,12 +1,35 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Container, Navbar, Button, Dropdown, Modal, Form, Alert } from 'react-bootstrap';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bookmark,
+  Box,
+  ChevronDown,
+  Copy,
+  Download,
+  FileJson,
+  FileText,
+  FolderOpen,
+  History,
+  Image as ImageIcon,
+  LayoutGrid,
+  Printer,
+  Redo2,
+  SlidersHorizontal,
+  Trash2,
+  Undo2,
+  Upload,
+} from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import Editor from './components/Editor';
 import PropertiesPanel from './components/PropertiesPanel';
-import HistoryPanel from './components/HistoryPanel';
 import PanelRail from './components/PanelRail';
-import PrintModal from './components/PrintModal';
+import {
+  StudioAlert,
+  StudioButton,
+  StudioModal,
+  StudioTextarea,
+} from './components/ui/StudioPrimitives';
 import { useStore } from './store/useStore';
+import { countSavedLayouts } from './utils/savedLayouts';
 import { getRedoEntry, getUndoEntry, replayHistory } from './utils/history';
 import { getRoomsBounds } from './utils/rooms';
 import { normalizeRotation } from './utils/rotation';
@@ -19,7 +42,11 @@ import {
   formatAreaM2,
 } from './utils/exportLayout';
 
-// Side panels can be hidden; the choice is remembered between visits.
+const HistoryPanel = lazy(() => import('./components/HistoryPanel'));
+const PrintModal = lazy(() => import('./components/PrintModal'));
+const SavedLayoutsModal = lazy(() => import('./components/SavedLayoutsModal'));
+
+// Side panel visibility stays in localStorage (~50 bytes) for synchronous initial render.
 const PANELS_STORAGE_KEY = 'furniture-designer-panels';
 
 const readPanelState = () => {
@@ -43,9 +70,13 @@ function App() {
   const bounds = useMemo(() => getRoomsBounds(rooms), [rooms]);
   const totalPrice = getTotalPrice();
   const [showExport, setShowExport] = useState(false);
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showPrint, setShowPrint] = useState(false);
+  const [showLayouts, setShowLayouts] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [savedLayoutsCount, setSavedLayoutsCount] = useState(0);
   const [printTitle, setPrintTitle] = useState('Furniture Design Layout');
   const [printOrientation, setPrintOrientation] = useState('landscape');
   const [printIncludeRooms, setPrintIncludeRooms] = useState(true);
@@ -60,6 +91,7 @@ function App() {
   const [importError, setImportError] = useState('');
   const [jsonOutput, setJsonOutput] = useState('');
   const [panels, setPanels] = useState(readPanelState);
+  const exportMenuRef = useRef(null);
 
   const showNotice = (variant, text) => {
     setStatusNotice({ variant, text });
@@ -72,17 +104,51 @@ function App() {
   }, [statusNotice]);
 
   useEffect(() => {
+    if (!confirmClear) return undefined;
+    const timer = setTimeout(() => setConfirmClear(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmClear]);
+
+  useEffect(() => {
+    if (!showExportMenu) return undefined;
+    const onPointerDown = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setShowExportMenu(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setShowExportMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showExportMenu]);
+
+  useEffect(() => {
+    let cancelled = false;
+    countSavedLayouts()
+      .then((count) => {
+        if (!cancelled) setSavedLayoutsCount(count);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     try {
       localStorage.setItem(PANELS_STORAGE_KEY, JSON.stringify(panels));
     } catch {
-      // Storage may be unavailable (private mode); panel state is not critical.
+      // Ignore unavailable storage
     }
   }, [panels]);
 
   const togglePanel = (key) => setPanels((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  // Replay results tell which applied edits currently have an effect, so Undo
-  // skips edits that would not change anything.
   const { results: historyResults } = useMemo(
     () => replayHistory(historyBase, historyEntries),
     [historyBase, historyEntries]
@@ -90,30 +156,36 @@ function App() {
   const undoEntry = getUndoEntry(historyEntries, historyResults);
   const redoEntry = getRedoEntry(historyEntries);
 
-  // Ctrl/Cmd+Z = Undo, Ctrl+Y or Ctrl/Cmd+Shift+Z = Redo. Text fields keep
-  // their native undo, and shortcuts pause while a modal or drag is active.
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      const key = event.key.toLowerCase();
-      if (key !== 'z' && key !== 'y') return;
-
       const target = event.target;
       if (target instanceof HTMLElement) {
         const tag = target.tagName;
-        if (
-          target.isContentEditable ||
-          tag === 'INPUT' ||
-          tag === 'TEXTAREA' ||
-          tag === 'SELECT'
-        ) {
+        if (target.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
           return;
         }
       }
-      if (document.querySelector('.modal.show')) return;
+      if (document.querySelector('.studio-modal-portal')) return;
 
       const state = useStore.getState();
       if (state.interactionActive) return;
+
+      if ((event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (state.selectedOpeningId != null) {
+          event.preventDefault();
+          state.removeOpening(state.selectedOpeningId);
+          return;
+        }
+        if (state.selectedId != null) {
+          event.preventDefault();
+          state.removeFurniture(state.selectedId);
+          return;
+        }
+      }
+
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
 
       const isRedo = key === 'y' || (key === 'z' && event.shiftKey);
       if (isRedo) {
@@ -132,6 +204,7 @@ function App() {
   }, []);
 
   const handleExportJSON = () => {
+    setShowExportMenu(false);
     const json = exportToJSON();
     setJsonOutput(json);
     setCopyNotice(null);
@@ -162,6 +235,7 @@ function App() {
       setShowImport(false);
       setImportText('');
       setImportError('');
+      showNotice('success', 'Project imported (press Ctrl+Z to undo)');
     } catch (e) {
       setImportError(e.message || 'Invalid JSON format');
     }
@@ -174,19 +248,24 @@ function App() {
       const text = await file.text();
       setImportText(text);
       setImportError('');
-    } catch (err) {
+    } catch {
       setImportError('Could not read the selected file');
     }
   };
 
   const handleClear = () => {
     if (furniture.length === 0) return;
-    if (window.confirm('Remove all furniture from all rooms?')) {
-      clearFurniture();
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
     }
+    clearFurniture();
+    setConfirmClear(false);
+    showNotice('info', 'Cleared all furniture (press Ctrl+Z to undo)');
   };
 
   const handleExportImage = async () => {
+    setShowExportMenu(false);
     setBusyExport('png');
     try {
       const filename = await exportLayoutPNG({ viewMode, bounds });
@@ -200,6 +279,7 @@ function App() {
   };
 
   const handleExportPDF = async (capturedImage = null) => {
+    setShowExportMenu(false);
     setBusyExport('pdf');
     setPrintError('');
     try {
@@ -265,331 +345,431 @@ function App() {
 
   return (
     <>
-    <div className="app-container">
-      <Navbar bg="dark" variant="dark" className="py-2">
-        <Container fluid className="d-flex flex-wrap align-items-center gap-2">
-          <Navbar.Brand className="me-auto mb-0">🏠 Furniture Designer</Navbar.Brand>
-          <div className="d-flex flex-wrap gap-2">
-            <Button
-              variant={viewMode === '2d' ? 'primary' : 'outline-light'}
-              size="sm"
-              onClick={() => setViewMode('2d')}
-            >
-              2D View
-            </Button>
-            <Button
-              variant={viewMode === '3d' ? 'primary' : 'outline-light'}
-              size="sm"
-              onClick={() => setViewMode('3d')}
-            >
-              3D View
-            </Button>
+      <div className="app-container flex h-screen flex-col bg-slate-50 text-slate-900">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2 shrink-0">
+          <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-white">
+              <Box className="h-4 w-4" strokeWidth={1.9} />
+            </span>
+            <span className="text-sm font-bold tracking-tight text-slate-900">
+              Furniture Designer
+            </span>
+          </div>
 
-            <span className="navbar-divider" aria-hidden="true" />
-
-            <div className="d-flex align-items-center gap-1" role="group" aria-label="Undo and redo">
-              <Button
-                variant="outline-light"
-                size="sm"
-                onClick={() => undo()}
-                disabled={!undoEntry || interactionActive}
-                title={undoEntry ? `Undo: ${undoEntry.label} (Ctrl+Z)` : 'Nothing to undo (Ctrl+Z)'}
-                aria-label={undoEntry ? `Undo ${undoEntry.label}` : 'Undo'}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5" role="group" aria-label="View mode">
+              <button
+                type="button"
+                onClick={() => setViewMode('2d')}
+                className={`h-6 rounded px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  viewMode === '2d'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                ↶ Undo
-              </Button>
-              <Button
-                variant="outline-light"
-                size="sm"
-                onClick={() => redo()}
-                disabled={!redoEntry || interactionActive}
-                title={redoEntry ? `Redo: ${redoEntry.label} (Ctrl+Y)` : 'Nothing to redo (Ctrl+Y)'}
-                aria-label={redoEntry ? `Redo ${redoEntry.label}` : 'Redo'}
+                2D Plan
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('3d')}
+                className={`h-6 rounded px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  viewMode === '3d'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                ↷ Redo
-              </Button>
-              <Button
-                variant="outline-light"
-                size="sm"
-                onClick={() => setShowHistory(true)}
-                title="Edit history — revert or remove individual edits"
-                aria-label="Open edit history"
-              >
-                🕘 History
-                {historyEntries.length > 0 && (
-                  <span className="badge history-count ms-1">{historyEntries.length}</span>
-                )}
-              </Button>
+                3D Space
+              </button>
             </div>
 
-            <span className="navbar-divider" aria-hidden="true" />
+            <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
 
-            <Dropdown align="end">
-              <Dropdown.Toggle
-                variant="outline-light"
-                size="sm"
-                id="export-layout-dropdown"
-                disabled={Boolean(busyExport)}
-              >
-                {busyExport === 'png'
-                  ? 'Exporting PNG…'
-                  : busyExport === 'pdf'
-                    ? 'Exporting PDF…'
-                    : '📤 Export'}
-              </Dropdown.Toggle>
-              <Dropdown.Menu>
-                <Dropdown.Item onClick={handleExportImage}>
-                  🖼️ Export as PNG Image
-                </Dropdown.Item>
-                <Dropdown.Item onClick={() => handleExportPDF()}>
-                  📄 Export as PDF Document
-                </Dropdown.Item>
-                <Dropdown.Divider />
-                <Dropdown.Item onClick={handleExportJSON}>
-                  💾 Export as JSON Config
-                </Dropdown.Item>
-              </Dropdown.Menu>
-            </Dropdown>
-            <Button
-              variant="outline-light"
+            <StudioButton
+              variant="ghost"
               size="sm"
-              onClick={handleOpenPrint}
-              title="Preview and print layout sheet"
+              onClick={() => undo()}
+              disabled={!undoEntry || interactionActive}
+              title={undoEntry ? `Undo: ${undoEntry.label} (Ctrl+Z)` : 'Nothing to undo'}
+              aria-label="Undo"
             >
-              🖨️ Print
-            </Button>
-            <Button
-              variant="outline-light"
+              <Undo2 className="h-3.5 w-3.5" />
+            </StudioButton>
+            <StudioButton
+              variant="ghost"
+              size="sm"
+              onClick={() => redo()}
+              disabled={!redoEntry || interactionActive}
+              title={redoEntry ? `Redo: ${redoEntry.label} (Ctrl+Y)` : 'Nothing to redo'}
+              aria-label="Redo"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </StudioButton>
+            <StudioButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowHistory(true)}
+              title="Open edit history"
+            >
+              <History className="h-3.5 w-3.5" />
+              <span>History</span>
+              {historyEntries.length > 0 && (
+                <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                  {historyEntries.length}
+                </span>
+              )}
+            </StudioButton>
+
+            <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
+
+            <StudioButton
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowLayouts(true)}
+              title="Save and reload layouts in IndexedDB"
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+              <span>Layouts</span>
+              {savedLayoutsCount > 0 && (
+                <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                  {savedLayoutsCount}
+                </span>
+              )}
+            </StudioButton>
+
+            <div ref={exportMenuRef} className="relative">
+              <StudioButton
+                variant="secondary"
+                size="sm"
+                disabled={Boolean(busyExport)}
+                aria-expanded={showExportMenu}
+                onClick={() => setShowExportMenu((prev) => !prev)}
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>
+                  {busyExport === 'png'
+                    ? 'Exporting PNG…'
+                    : busyExport === 'pdf'
+                      ? 'Exporting PDF…'
+                      : 'Export'}
+                </span>
+                <ChevronDown className="h-3 w-3 text-slate-400" />
+              </StudioButton>
+
+              {showExportMenu && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-[calc(100%+6px)] z-40 w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-[0_12px_30px_rgba(15,23,42,0.12)]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleExportImage}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 text-slate-400" />
+                    <span>Export PNG Image</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleExportPDF()}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-slate-400" />
+                    <span>Export PDF Document</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={handleExportJSON}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                  >
+                    <FileJson className="h-3.5 w-3.5 text-slate-400" />
+                    <span>Export JSON Config</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <StudioButton variant="secondary" size="sm" onClick={handleOpenPrint} title="Preview and print sheet">
+              <Printer className="h-3.5 w-3.5" />
+              <span>Print</span>
+            </StudioButton>
+
+            <StudioButton
+              variant="secondary"
               size="sm"
               onClick={() => {
                 setImportError('');
                 setShowImport(true);
               }}
             >
-              📂 Import JSON
-            </Button>
-            <Button variant="outline-danger" size="sm" onClick={handleClear} disabled={furniture.length === 0}>
-              🗑️ Clear
-            </Button>
+              <Upload className="h-3.5 w-3.5" />
+              <span>Import</span>
+            </StudioButton>
+
+            <StudioButton
+              variant={confirmClear ? 'danger' : 'outline-danger'}
+              size="sm"
+              onClick={handleClear}
+              disabled={furniture.length === 0}
+              title={confirmClear ? 'Click again to remove all furniture' : 'Clear all furniture'}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{confirmClear ? 'Confirm?' : 'Clear'}</span>
+            </StudioButton>
           </div>
-        </Container>
-      </Navbar>
+        </header>
 
-      <div className="main-content">
-        {panels.catalog ? (
-          <Sidebar onCollapse={() => togglePanel('catalog')} />
-        ) : (
-          <PanelRail
-            side="left"
-            icon="🪑"
-            label="Furniture catalog"
-            onExpand={() => togglePanel('catalog')}
-          />
-        )}
-        <Editor />
-        {panels.properties ? (
-          <PropertiesPanel onCollapse={() => togglePanel('properties')} />
-        ) : (
-          <PanelRail
-            side="right"
-            icon="⚙️"
-            label="Properties"
-            onExpand={() => togglePanel('properties')}
-          />
-        )}
-      </div>
-
-      <HistoryPanel show={showHistory} onHide={() => setShowHistory(false)} />
-
-      <Modal show={showExport} onHide={() => setShowExport(false)} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title>Export Project (JSON)</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          {copyNotice && (
-            <Alert variant={copyNotice.variant} className="py-2 small">
-              {copyNotice.text}
-            </Alert>
-          )}
-          <Form.Control
-            as="textarea"
-            rows={12}
-            value={jsonOutput}
-            readOnly
-            style={{ fontFamily: 'monospace', fontSize: '12px' }}
-          />
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="secondary" onClick={() => setShowExport(false)}>Close</Button>
-          <Button variant="outline-primary" onClick={handleCopyJSON}>Copy to Clipboard</Button>
-          <Button variant="primary" onClick={handleDownloadJSON}>Download .json</Button>
-        </Modal.Footer>
-      </Modal>
-
-      <PrintModal
-        show={showPrint}
-        onHide={() => setShowPrint(false)}
-        title={printTitle}
-        onTitleChange={setPrintTitle}
-        orientation={printOrientation}
-        onOrientationChange={setPrintOrientation}
-        includeRooms={printIncludeRooms}
-        onIncludeRoomsChange={setPrintIncludeRooms}
-        includeFurniture={printIncludeFurniture}
-        onIncludeFurnitureChange={setPrintIncludeFurniture}
-        previewImage={printPreviewImage}
-        loading={printLoading}
-        error={printError}
-        rooms={rooms}
-        furniture={furniture}
-        totalPrice={totalPrice}
-        viewMode={viewMode}
-        lightingMode={lightingMode}
-        shadowsEnabled={shadowsEnabled}
-        onDownloadPNG={handleDownloadPreviewPNG}
-        onDownloadPDF={() => handleExportPDF(printPreviewImage)}
-        onPrint={handlePrintNow}
-        busyAction={busyExport}
-      />
-
-      <Modal show={showImport} onHide={() => setShowImport(false)} size="lg">
-        <Modal.Header closeButton>
-          <Modal.Title>Import Project (JSON)</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <Form.Group className="mb-3">
-            <Form.Label>Load from file</Form.Label>
-            <Form.Control
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportFile}
-            />
-          </Form.Group>
-          <Form.Group>
-            <Form.Label>...or paste JSON</Form.Label>
-            <Form.Control
-              as="textarea"
-              rows={10}
-              value={importText}
-              onChange={(e) => {
-                setImportText(e.target.value);
-                setImportError('');
-              }}
-              placeholder="Paste your JSON here..."
-              style={{ fontFamily: 'monospace', fontSize: '12px' }}
-            />
-          </Form.Group>
-          {importError && <Alert variant="danger" className="mt-3 mb-0">{importError}</Alert>}
-        </Modal.Body>
-        <Modal.Footer>
-          <Button variant="secondary" onClick={() => setShowImport(false)}>Cancel</Button>
-          <Button variant="primary" onClick={handleImportJSON} disabled={!importText.trim()}>Import</Button>
-        </Modal.Footer>
-      </Modal>
-    </div>
-
-    {statusNotice && (
-      <Alert
-        variant={statusNotice.variant}
-        dismissible
-        onClose={() => setStatusNotice(null)}
-        className="status-banner py-2 px-3 small mb-0"
-      >
-        {statusNotice.text}
-      </Alert>
-    )}
-
-    {/* Dedicated printable layout sheet (visible only via @media print) */}
-    <div className="print-sheet" aria-hidden="true">
-      <style>{`@media print { @page { size: ${printOrientation}; margin: 12mm; } }`}</style>
-      <div className="print-sheet-header">
-        <h1 className="print-sheet-title">{printTitle || 'Furniture Design Layout'}</h1>
-        <div className="print-sheet-meta">
-          Generated: {new Date().toLocaleString()} · View: {viewMode === '3d' ? '3D Perspective' : '2D Floor Plan'} · Lighting: {lightingMode === 'evening' ? 'Evening' : 'Day'} · Shadows: {shadowsEnabled ? 'On' : 'Off'} · Rooms: {rooms.length} · Items: {furniture.length}
-        </div>
-      </div>
-
-      {printPreviewImage?.dataUrl && (
-        <div className="print-sheet-image-box">
-          <img
-            src={printPreviewImage.dataUrl}
-            alt="Furniture design layout"
-            className="print-sheet-image"
-          />
-        </div>
-      )}
-
-      {printIncludeRooms && rooms.length > 0 && (
-        <div className="print-sheet-section">
-          <h3>Rooms Summary</h3>
-          <table className="print-sheet-table">
-            <thead>
-              <tr>
-                <th>Room</th>
-                <th>Dimensions (W × D × H)</th>
-                <th className="num">Floor Area</th>
-                <th className="num">Items</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rooms.map((room, idx) => {
-                const roomItems = furniture.filter((item) => {
-                  const cx = item.x + item.width / 2;
-                  const cy = item.y + item.depth / 2;
-                  return cx >= room.x && cx <= room.x + room.width && cy >= room.y && cy <= room.y + room.depth;
-                }).length;
-                return (
-                  <tr key={room.id || idx}>
-                    <td>{room.name || `Room ${idx + 1}`}</td>
-                    <td>{room.width} × {room.depth} × {room.height} cm</td>
-                    <td className="num">{formatAreaM2(room)} m²</td>
-                    <td className="num">{roomItems}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {printIncludeFurniture && (
-        <div className="print-sheet-section">
-          <h3>Furniture Schedule</h3>
-          {furniture.length === 0 ? (
-            <p className="small">No furniture items placed in the layout.</p>
+        <main className="flex min-h-0 flex-1 overflow-hidden">
+          {panels.catalog ? (
+            <Sidebar onCollapse={() => togglePanel('catalog')} />
           ) : (
+            <PanelRail
+              side="left"
+              icon={<LayoutGrid className="h-4 w-4" />}
+              label="Catalog"
+              onExpand={() => togglePanel('catalog')}
+            />
+          )}
+          <Editor />
+          {panels.properties ? (
+            <PropertiesPanel onCollapse={() => togglePanel('properties')} />
+          ) : (
+            <PanelRail
+              side="right"
+              icon={<SlidersHorizontal className="h-4 w-4" />}
+              label="Inspector"
+              onExpand={() => togglePanel('properties')}
+            />
+          )}
+        </main>
+
+        <Suspense fallback={null}>
+          {showHistory && (
+            <HistoryPanel show={showHistory} onHide={() => setShowHistory(false)} />
+          )}
+
+          {showLayouts && (
+            <SavedLayoutsModal
+              show={showLayouts}
+              onHide={() => setShowLayouts(false)}
+              onCountChange={setSavedLayoutsCount}
+              onNotice={showNotice}
+            />
+          )}
+        </Suspense>
+
+        <StudioModal
+          show={showExport}
+          onHide={() => setShowExport(false)}
+          size="lg"
+          title={
+            <>
+              <FileJson className="h-4 w-4 text-slate-500" />
+              <span>Export Project (JSON)</span>
+            </>
+          }
+          footer={
+            <>
+              <StudioButton onClick={() => setShowExport(false)}>Close</StudioButton>
+              <StudioButton onClick={handleCopyJSON}>
+                <Copy className="h-3.5 w-3.5" />
+                <span>Copy</span>
+              </StudioButton>
+              <StudioButton variant="primary" onClick={handleDownloadJSON}>
+                <Download className="h-3.5 w-3.5" />
+                <span>Download .json</span>
+              </StudioButton>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            {copyNotice && (
+              <StudioAlert variant={copyNotice.variant}>{copyNotice.text}</StudioAlert>
+            )}
+            <StudioTextarea
+              rows={14}
+              value={jsonOutput}
+              readOnly
+              className="font-mono text-[11px] leading-relaxed"
+            />
+          </div>
+        </StudioModal>
+
+        <Suspense fallback={null}>
+          {showPrint && (
+            <PrintModal
+              show={showPrint}
+              onHide={() => setShowPrint(false)}
+              title={printTitle}
+              onTitleChange={setPrintTitle}
+              orientation={printOrientation}
+              onOrientationChange={setPrintOrientation}
+              includeRooms={printIncludeRooms}
+              onIncludeRoomsChange={setPrintIncludeRooms}
+              includeFurniture={printIncludeFurniture}
+              onIncludeFurnitureChange={setPrintIncludeFurniture}
+              previewImage={printPreviewImage}
+              loading={printLoading}
+              error={printError}
+              rooms={rooms}
+              furniture={furniture}
+              totalPrice={totalPrice}
+              viewMode={viewMode}
+              lightingMode={lightingMode}
+              shadowsEnabled={shadowsEnabled}
+              onDownloadPNG={handleDownloadPreviewPNG}
+              onDownloadPDF={() => handleExportPDF(printPreviewImage)}
+              onPrint={handlePrintNow}
+              busyAction={busyExport}
+            />
+          )}
+        </Suspense>
+
+        <StudioModal
+          show={showImport}
+          onHide={() => setShowImport(false)}
+          size="lg"
+          title={
+            <>
+              <FolderOpen className="h-4 w-4 text-slate-500" />
+              <span>Import Project (JSON)</span>
+            </>
+          }
+          footer={
+            <>
+              <StudioButton onClick={() => setShowImport(false)}>Cancel</StudioButton>
+              <StudioButton variant="primary" onClick={handleImportJSON} disabled={!importText.trim()}>
+                Import
+              </StudioButton>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-slate-700">Load from file</label>
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportFile}
+                className="block w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 file:mr-3 file:rounded file:border-0 file:bg-slate-100 file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-slate-700 hover:file:bg-slate-200"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-xs font-medium text-slate-700">Or paste JSON</label>
+              <StudioTextarea
+                rows={10}
+                value={importText}
+                onChange={(e) => {
+                  setImportText(e.target.value);
+                  setImportError('');
+                }}
+                placeholder="Paste your project JSON here…"
+                className="font-mono text-[11px] leading-relaxed"
+              />
+            </div>
+            {importError && <StudioAlert variant="danger">{importError}</StudioAlert>}
+          </div>
+        </StudioModal>
+      </div>
+
+      {statusNotice && (
+        <div className="status-banner fixed bottom-4 right-4 z-[1060] max-w-sm shadow-lg rounded-md">
+          <StudioAlert variant={statusNotice.variant} onClose={() => setStatusNotice(null)}>
+            {statusNotice.text}
+          </StudioAlert>
+        </div>
+      )}
+
+      {/* Dedicated printable layout sheet (visible only via @media print) */}
+      <div className="print-sheet" aria-hidden="true">
+        <style>{`@media print { @page { size: ${printOrientation}; margin: 12mm; } }`}</style>
+        <div className="print-sheet-header">
+          <h1 className="print-sheet-title">{printTitle || 'Furniture Design Layout'}</h1>
+          <div className="print-sheet-meta">
+            Generated: {new Date().toLocaleString()} · View: {viewMode === '3d' ? '3D Perspective' : '2D Floor Plan'} · Lighting: {lightingMode === 'evening' ? 'Evening' : 'Day'} · Shadows: {shadowsEnabled ? 'On' : 'Off'} · Rooms: {rooms.length} · Items: {furniture.length}
+          </div>
+        </div>
+
+        {printPreviewImage?.dataUrl && (
+          <div className="print-sheet-image-box">
+            <img src={printPreviewImage.dataUrl} alt="Furniture design layout" className="print-sheet-image" />
+          </div>
+        )}
+
+        {printIncludeRooms && rooms.length > 0 && (
+          <div className="print-sheet-section">
+            <h3>Rooms Summary</h3>
             <table className="print-sheet-table">
               <thead>
                 <tr>
-                  <th>#</th>
-                  <th>Item</th>
+                  <th>Room</th>
                   <th>Dimensions (W × D × H)</th>
-                  <th>Position (X, Y)</th>
-                  <th className="num">Rotation</th>
-                  <th className="num">Price</th>
+                  <th className="num">Floor Area</th>
+                  <th className="num">Items</th>
                 </tr>
               </thead>
               <tbody>
-                {furniture.map((item, idx) => (
-                  <tr key={item.id || idx}>
-                    <td>{idx + 1}</td>
-                    <td>{item.name || item.type || 'Item'}</td>
-                    <td>{item.width} × {item.depth} × {item.height} cm</td>
-                    <td>{Math.round(item.x)}, {Math.round(item.y)} cm</td>
-                    <td className="num">{Math.round(normalizeRotation(item.rotation).y || 0)}°</td>
-                    <td className="num">${(Number(item.price) || 0).toFixed(2)}</td>
-                  </tr>
-                ))}
-                <tr className="total-row">
-                  <td colSpan={5}>Total</td>
-                  <td className="num">${(Number(totalPrice) || 0).toFixed(2)}</td>
-                </tr>
+                {rooms.map((room, idx) => {
+                  const roomItems = furniture.filter((item) => {
+                    const cx = item.x + item.width / 2;
+                    const cy = item.y + item.depth / 2;
+                    return cx >= room.x && cx <= room.x + room.width && cy >= room.y && cy <= room.y + room.depth;
+                  }).length;
+                  return (
+                    <tr key={room.id || idx}>
+                      <td>{room.name || `Room ${idx + 1}`}</td>
+                      <td>{room.width} × {room.depth} × {room.height} cm</td>
+                      <td className="num">{formatAreaM2(room)} m²</td>
+                      <td className="num">{roomItems}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-          )}
-        </div>
-      )}
-    </div>
+          </div>
+        )}
+
+        {printIncludeFurniture && (
+          <div className="print-sheet-section">
+            <h3>Furniture Schedule</h3>
+            {furniture.length === 0 ? (
+              <p className="text-xs text-slate-500">No furniture items placed in the layout.</p>
+            ) : (
+              <table className="print-sheet-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Item</th>
+                    <th>Dimensions (W × D × H)</th>
+                    <th>Position (X, Y)</th>
+                    <th className="num">Rotation</th>
+                    <th className="num">Price</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {furniture.map((item, idx) => (
+                    <tr key={item.id || idx}>
+                      <td>{idx + 1}</td>
+                      <td>{item.name || item.type || 'Item'}</td>
+                      <td>{item.width} × {item.depth} × {item.height} cm</td>
+                      <td>{Math.round(item.x)}, {Math.round(item.y)} cm</td>
+                      <td className="num">{Math.round(normalizeRotation(item.rotation).y || 0)}°</td>
+                      <td className="num">${(Number(item.price) || 0).toFixed(2)}</td>
+                    </tr>
+                  ))}
+                  <tr className="total-row">
+                    <td colSpan={5}>Total</td>
+                    <td className="num">${(Number(totalPrice) || 0).toFixed(2)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </div>
     </>
   );
 }

@@ -1,6 +1,7 @@
 import { ROOM_PRESETS } from './catalog';
 import { getFootprint } from './rotation';
 import { clampPointToRooms, getItemPolygon } from './measure';
+import { normalizeRoomSurface } from './palettes';
 import {
   MIN_OVERLAP_AREA,
   clipConvexPolygons,
@@ -92,6 +93,8 @@ export function normalizeRoom(raw = {}, index = 0) {
     return Number.isFinite(num) ? Math.round(num) : 0;
   };
 
+  const surface = normalizeRoomSurface(source.surface);
+
   return {
     id,
     name,
@@ -100,6 +103,7 @@ export function normalizeRoom(raw = {}, index = 0) {
     width: dims.roomWidth,
     depth: dims.roomHeight,
     height: dims.roomHeight3D,
+    ...(surface ? { surface } : {}),
   };
 }
 

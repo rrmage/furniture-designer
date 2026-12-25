@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { normalizeRotation } from './rotation';
 
 export const downloadFile = (href, filename) => {
@@ -121,7 +120,10 @@ export const exportLayoutPDF = async ({
   includeFurniture = true,
   capturedImage = null,
 }) => {
-  const image = capturedImage || await captureLayoutImage({ viewMode, bounds, scale: 2 });
+  const [{ jsPDF }, image] = await Promise.all([
+    import('jspdf'),
+    capturedImage ? Promise.resolve(capturedImage) : captureLayoutImage({ viewMode, bounds, scale: 2 }),
+  ]);
   const doc = new jsPDF({
     orientation: orientation === 'portrait' ? 'portrait' : 'landscape',
     unit: 'mm',

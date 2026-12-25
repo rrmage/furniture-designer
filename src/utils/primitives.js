@@ -274,6 +274,70 @@ export const TEXTURES = [
     metalness: 0.0,
     pattern: 'concrete',
   },
+  {
+    name: 'Travertine',
+    type: 'stone',
+    color: '#DCD0BD',
+    roughness: 0.72,
+    metalness: 0.0,
+    pattern: 'travertine',
+  },
+  {
+    name: 'Herringbone Oak',
+    type: 'pattern',
+    color: '#C6A47E',
+    roughness: 0.58,
+    metalness: 0.04,
+    pattern: 'herringbone',
+  },
+  {
+    name: 'Terrazzo',
+    type: 'pattern',
+    color: '#EAE5DD',
+    roughness: 0.42,
+    metalness: 0.02,
+    pattern: 'terrazzo',
+  },
+  {
+    name: 'Moroccan Tile',
+    type: 'pattern',
+    color: '#DFE4E8',
+    roughness: 0.35,
+    metalness: 0.05,
+    pattern: 'geometric',
+  },
+  {
+    name: 'Subway Tile',
+    type: 'pattern',
+    color: '#F2F3F4',
+    roughness: 0.25,
+    metalness: 0.04,
+    pattern: 'subway',
+  },
+  {
+    name: 'Exposed Brick',
+    type: 'pattern',
+    color: '#A96650',
+    roughness: 0.92,
+    metalness: 0.0,
+    pattern: 'brick',
+  },
+  {
+    name: 'Woven Cane',
+    type: 'pattern',
+    color: '#CFAF82',
+    roughness: 0.85,
+    metalness: 0.0,
+    pattern: 'cane',
+  },
+  {
+    name: 'Vertical Slats',
+    type: 'pattern',
+    color: '#A8825C',
+    roughness: 0.65,
+    metalness: 0.04,
+    pattern: 'slats',
+  },
 ];
 
 export const MATERIAL_CATEGORIES = [
@@ -284,4 +348,26 @@ export const MATERIAL_CATEGORIES = [
   { name: 'Plastic', type: 'plastic', icon: '🧪' },
   { name: 'Glass', type: 'glass', icon: '🪟' },
   { name: 'Stone', type: 'stone', icon: '🪨' },
+  { name: 'Patterns', type: 'pattern', icon: '◈' },
 ];
+
+export const FLOOR_TEXTURES = Object.freeze([
+  { id: 'hardwood', name: 'Hardwood Plank', pattern: 'hardwood', roughness: 0.52, bumpScale: 0.9 },
+  { id: 'herringbone', name: 'Herringbone Parquet', pattern: 'herringbone', roughness: 0.48, bumpScale: 1.0 },
+  { id: 'tile', name: 'Ceramic Tile', pattern: 'tile', roughness: 0.34, bumpScale: 0.95 },
+  { id: 'travertine', name: 'Travertine Stone', pattern: 'travertine', roughness: 0.68, bumpScale: 0.85 },
+  { id: 'terrazzo', name: 'Terrazzo', pattern: 'terrazzo', roughness: 0.38, bumpScale: 0.55 },
+  { id: 'marble', name: 'Veined Marble', pattern: 'marble', roughness: 0.25, bumpScale: 0.25 },
+  { id: 'concrete', name: 'Polished Concrete', pattern: 'concrete', roughness: 0.62, bumpScale: 0.7 },
+  { id: 'carpet', name: 'Woven Carpet', pattern: 'carpet', roughness: 0.96, bumpScale: 1.25 },
+]);
+
+export const WALL_TEXTURES = Object.freeze([
+  { id: 'plaster', name: 'Smooth Plaster', pattern: 'plaster', roughness: 0.88, bumpScale: 0.35 },
+  { id: 'brick', name: 'Exposed Brick', pattern: 'brick', roughness: 0.94, bumpScale: 1.35 },
+  { id: 'subway', name: 'Subway Tile', pattern: 'subway', roughness: 0.28, bumpScale: 0.95 },
+  { id: 'linen', name: 'Linen Wallpaper', pattern: 'linen', roughness: 0.92, bumpScale: 0.65 },
+  { id: 'slats', name: 'Wood Slat Panel', pattern: 'slats', roughness: 0.66, bumpScale: 1.2 },
+  { id: 'concrete', name: 'Raw Concrete', pattern: 'concrete', roughness: 0.92, bumpScale: 0.8 },
+  { id: 'geometric', name: 'Geometric Tile', pattern: 'geometric', roughness: 0.45, bumpScale: 0.7 },
+]);

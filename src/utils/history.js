@@ -1,5 +1,10 @@
 import { normalizeRotation } from './rotation';
 import {
+  clampOpeningToHost,
+  clampOpeningsToHosts,
+  normalizeOpening,
+} from './architecture';
+import {
   clampItemToRooms,
   clampRulerMeasurementsToRooms,
   normalizeRoom,
@@ -8,6 +13,7 @@ import {
 import {
   applyRoomRemoveToDoc,
   applyRoomResizeToDoc,
+  applyRoomSurfaceToDoc,
   createDocSnapshot,
   docsEqual,
   normalizeItem,
@@ -16,8 +22,6 @@ import {
 
 // History entries describe edits to the project document. The current document
 // is always reproducible by replaying the applied entries on top of historyBase.
-// This is what makes selective undo (reverting / removing a single edit while
-// keeping the others) safe: the remaining edits are simply replayed.
 
 export const HISTORY_ACTIONS = Object.freeze({
   ADD_ITEM: 'item.add',
@@ -27,8 +31,13 @@ export const HISTORY_ACTIONS = Object.freeze({
   RESIZE_ROOM: 'room.resize',
   ADD_ROOM: 'room.add',
   REMOVE_ROOM: 'room.remove',
+  UPDATE_ROOM_SURFACE: 'room.surface',
   GROUP_ITEMS: 'items.group',
   UNGROUP_ITEMS: 'items.ungroup',
+  ADD_OPENING: 'opening.add',
+  UPDATE_OPENING: 'opening.update',
+  MOVE_OPENING: 'opening.move',
+  REMOVE_OPENING: 'opening.remove',
   ADD_MEASUREMENT: 'measurement.add',
   REMOVE_MEASUREMENT: 'measurement.remove',
   CLEAR_MEASUREMENTS: 'measurements.clear',
@@ -62,7 +71,6 @@ const sameId = (a, b) => a === b;
 export const normalizeDocSnapshot = (raw) => {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.furniture)) return null;
 
-  // New snapshots store `rooms`; older ones only have the single-room fields.
   const rooms = normalizeRooms(raw.rooms, {
     roomName: raw.roomName,
     roomWidth: raw.roomWidth,
@@ -74,6 +82,8 @@ export const normalizeDocSnapshot = (raw) => {
     .filter((item) => item && typeof item === 'object' && item.id != null)
     .map((item) => normalizeItem(item))
     .map((item) => clampItemToRooms(item, rooms));
+
+  const openings = clampOpeningsToHosts(raw.openings || [], rooms, furniture);
 
   const itemIds = new Set(furniture.map((item) => item.id));
   const usedMeasurementIds = new Set();
@@ -97,13 +107,15 @@ export const normalizeDocSnapshot = (raw) => {
   return {
     rooms,
     furniture,
+    openings,
     measurements: clampRulerMeasurementsToRooms(measurements, rooms),
   };
 };
 
-// Apply one history entry to a document snapshot. Returns a new document plus
-// whether the entry actually changed anything (and why not, if it didn't).
+// Apply one history entry to a document snapshot.
 export function applyHistoryEntry(doc, entry) {
+  const openingsList = Array.isArray(doc.openings) ? doc.openings : [];
+
   switch (entry.action) {
     case HISTORY_ACTIONS.ADD_ITEM: {
       if (!entry.item || entry.item.id == null) return fail(doc, 'invalid', 'Invalid entry');
@@ -118,10 +130,15 @@ export function applyHistoryEntry(doc, entry) {
       if (!doc.furniture.some((item) => sameId(item.id, entry.itemId))) {
         return fail(doc, 'missing-item', 'Item no longer exists');
       }
+      const furniture = doc.furniture.filter((item) => !sameId(item.id, entry.itemId));
+      const openings = openingsList.filter(
+        (op) => !(op.hostType === 'partition' && sameId(op.partitionId, entry.itemId))
+      );
       return {
         doc: {
           ...doc,
-          furniture: doc.furniture.filter((item) => !sameId(item.id, entry.itemId)),
+          furniture,
+          openings,
           measurements: doc.measurements.filter(
             (measurement) =>
               !(
@@ -164,10 +181,13 @@ export function applyHistoryEntry(doc, entry) {
       if (JSON.stringify(previous) === JSON.stringify(next)) {
         return fail(doc, 'unchanged', 'No change at this point');
       }
+      const furniture = doc.furniture.map((item, i) => (i === index ? next : item));
+      const openings = clampOpeningsToHosts(openingsList, doc.rooms, furniture);
       return {
         doc: {
           ...doc,
-          furniture: doc.furniture.map((item, i) => (i === index ? next : item)),
+          furniture,
+          openings,
         },
         changed: true,
       };
@@ -228,6 +248,99 @@ export function applyHistoryEntry(doc, entry) {
         return fail(doc, 'unchanged', 'Room could not be removed');
       }
       return { doc: nextDoc, changed: true };
+    }
+
+    case HISTORY_ACTIONS.UPDATE_ROOM_SURFACE: {
+      if (Array.isArray(entry.updates)) {
+        let nextDoc = doc;
+        for (const u of entry.updates) {
+          nextDoc = applyRoomSurfaceToDoc(nextDoc, u.roomId, u.surface);
+        }
+        if (docsEqual(doc, nextDoc)) return fail(doc, 'unchanged', 'No change at this point');
+        return { doc: nextDoc, changed: true };
+      }
+      if (!doc.rooms.some((r) => sameId(r.id, entry.roomId))) {
+        return fail(doc, 'missing-room', 'Room no longer exists');
+      }
+      const nextDoc = applyRoomSurfaceToDoc(doc, entry.roomId, entry.surface);
+      if (docsEqual(doc, nextDoc)) return fail(doc, 'unchanged', 'No change at this point');
+      return { doc: nextDoc, changed: true };
+    }
+
+    case HISTORY_ACTIONS.ADD_OPENING: {
+      const opening = normalizeOpening(entry.opening);
+      if (!opening || opening.id == null) return fail(doc, 'invalid', 'Invalid opening');
+      if (openingsList.some((o) => sameId(o.id, opening.id))) {
+        return fail(doc, 'opening-exists', 'Opening already exists');
+      }
+      const clamped = clampOpeningToHost(opening, doc.rooms, doc.furniture);
+      if (!clamped) return fail(doc, 'missing-host', 'Target wall no longer exists');
+      return {
+        doc: { ...doc, openings: [...openingsList, clamped] },
+        changed: true,
+      };
+    }
+
+    case HISTORY_ACTIONS.UPDATE_OPENING: {
+      const idx = openingsList.findIndex((o) => sameId(o.id, entry.openingId));
+      if (idx < 0) return fail(doc, 'missing-opening', 'Opening no longer exists');
+      const prev = openingsList[idx];
+      let next = { ...prev };
+      for (const [k, v] of Object.entries(entry.fields || {})) {
+        if (v === null) delete next[k];
+        else next[k] = v;
+      }
+      next = clampOpeningToHost(normalizeOpening(next, prev.id), doc.rooms, doc.furniture);
+      if (!next) return fail(doc, 'missing-host', 'Target wall no longer exists');
+      if (JSON.stringify(prev) === JSON.stringify(next)) {
+        return fail(doc, 'unchanged', 'No change at this point');
+      }
+      return {
+        doc: {
+          ...doc,
+          openings: openingsList.map((o, i) => (i === idx ? next : o)),
+        },
+        changed: true,
+      };
+    }
+
+    case HISTORY_ACTIONS.MOVE_OPENING: {
+      const idx = openingsList.findIndex((o) => sameId(o.id, entry.openingId));
+      if (idx < 0) return fail(doc, 'missing-opening', 'Opening no longer exists');
+      const prev = openingsList[idx];
+      const merged = normalizeOpening({
+        ...prev,
+        hostType: entry.hostType ?? prev.hostType,
+        roomId: entry.roomId !== undefined ? entry.roomId : prev.roomId,
+        wall: entry.wall !== undefined ? entry.wall : prev.wall,
+        partitionId: entry.partitionId !== undefined ? entry.partitionId : prev.partitionId,
+        offset: entry.offset,
+      }, prev.id);
+      const next = clampOpeningToHost(merged, doc.rooms, doc.furniture);
+      if (!next) return fail(doc, 'missing-host', 'Target wall no longer exists');
+      if (JSON.stringify(prev) === JSON.stringify(next)) {
+        return fail(doc, 'unchanged', 'Opening is already at this position');
+      }
+      return {
+        doc: {
+          ...doc,
+          openings: openingsList.map((o, i) => (i === idx ? next : o)),
+        },
+        changed: true,
+      };
+    }
+
+    case HISTORY_ACTIONS.REMOVE_OPENING: {
+      if (!openingsList.some((o) => sameId(o.id, entry.openingId))) {
+        return fail(doc, 'missing-opening', 'Opening no longer exists');
+      }
+      return {
+        doc: {
+          ...doc,
+          openings: openingsList.filter((o) => !sameId(o.id, entry.openingId)),
+        },
+        changed: true,
+      };
     }
 
     case HISTORY_ACTIONS.GROUP_ITEMS: {
@@ -307,14 +420,15 @@ export function applyHistoryEntry(doc, entry) {
 
     case HISTORY_ACTIONS.CLEAR_FURNITURE: {
       const hasGaps = doc.measurements.some((m) => m.type !== 'ruler');
-      if (doc.furniture.length === 0 && !hasGaps) {
+      const hasPartitionOpenings = openingsList.some((op) => op.hostType === 'partition');
+      if (doc.furniture.length === 0 && !hasGaps && !hasPartitionOpenings) {
         return fail(doc, 'unchanged', 'Nothing to clear');
       }
       return {
         doc: {
           ...doc,
           furniture: [],
-          // Ruler annotations are independent of furniture; gaps are not.
+          openings: openingsList.filter((op) => op.hostType !== 'partition'),
           measurements: doc.measurements.filter((m) => m.type === 'ruler'),
         },
         changed: true,
@@ -333,9 +447,6 @@ export function applyHistoryEntry(doc, entry) {
   }
 }
 
-// Recompute the document from the history base and every entry that is
-// currently applied. `results` reports, per entry id, whether an applied entry
-// had an effect (or why it was skipped).
 export function replayHistory(baseDoc, entries) {
   let doc = createDocSnapshot(baseDoc);
   const results = {};
@@ -363,9 +474,6 @@ export function replayHistory(baseDoc, entries) {
   return { doc, results };
 }
 
-// The edit that Undo would step back over. When replay `results` are given,
-// applied entries that currently have no effect (e.g. edits to an item whose
-// "add" was reverted) are skipped so that Undo always does something visible.
 export function getUndoEntry(entries, results = null) {
   for (let i = (entries || []).length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
@@ -383,8 +491,6 @@ export function getRedoEntry(entries) {
   return null;
 }
 
-// Keep only the newest `max` entries; older applied entries are folded into a
-// new base snapshot so the current document stays identical.
 export function trimHistory(baseDoc, entries, max = MAX_HISTORY_ENTRIES) {
   if (!entries || entries.length <= max) {
     return { base: baseDoc, entries: entries || [] };
@@ -396,9 +502,6 @@ export function trimHistory(baseDoc, entries, max = MAX_HISTORY_ENTRIES) {
   return { base: nextBase, entries: kept };
 }
 
-// Add a freshly performed edit to the history. Undone (redoable) entries are
-// discarded, consecutive edits with the same coalesceKey are merged when they
-// arrive quickly (e.g. typing in a number field), and the history is capped.
 export function appendHistoryEntry(baseDoc, entries, entry, now = Date.now()) {
   let nextEntries = (entries || []).filter(
     (item) => item.status !== HISTORY_STATUS.UNDONE
@@ -459,8 +562,6 @@ const normalizeHistoryFields = (raw) => {
   return count > 0 ? fields : null;
 };
 
-// Validate an entry loaded from localStorage / JSON. Returns null for entries
-// that cannot be replayed safely.
 export function normalizeHistoryEntry(raw, fallbackId = null) {
   if (!raw || typeof raw !== 'object' || !ACTION_VALUES.has(raw.action)) return null;
 
@@ -540,6 +641,47 @@ export function normalizeHistoryEntry(raw, fallbackId = null) {
     case HISTORY_ACTIONS.REMOVE_ROOM: {
       if (raw.roomId == null) return null;
       return { ...base, roomId: raw.roomId };
+    }
+
+    case HISTORY_ACTIONS.UPDATE_ROOM_SURFACE: {
+      if (Array.isArray(raw.updates)) {
+        const updates = raw.updates.filter((u) => u && u.roomId != null);
+        if (updates.length === 0) return null;
+        return { ...base, updates };
+      }
+      if (raw.roomId == null) return null;
+      return { ...base, roomId: raw.roomId, surface: raw.surface === null ? null : (normalizeHistoryFields(raw.surface) || null) };
+    }
+
+    case HISTORY_ACTIONS.ADD_OPENING: {
+      const opening = normalizeOpening(raw.opening);
+      if (!opening || opening.id == null) return null;
+      return { ...base, opening };
+    }
+
+    case HISTORY_ACTIONS.UPDATE_OPENING: {
+      if (raw.openingId == null) return null;
+      const fields = normalizeHistoryFields(raw.fields);
+      if (!fields) return null;
+      return { ...base, openingId: raw.openingId, fields };
+    }
+
+    case HISTORY_ACTIONS.MOVE_OPENING: {
+      if (raw.openingId == null || !Number.isFinite(Number(raw.offset))) return null;
+      return {
+        ...base,
+        openingId: raw.openingId,
+        hostType: raw.hostType === 'partition' ? 'partition' : 'room',
+        roomId: raw.roomId ?? null,
+        wall: raw.wall ?? null,
+        partitionId: raw.partitionId ?? null,
+        offset: Number(raw.offset),
+      };
+    }
+
+    case HISTORY_ACTIONS.REMOVE_OPENING: {
+      if (raw.openingId == null) return null;
+      return { ...base, openingId: raw.openingId };
     }
 
     case HISTORY_ACTIONS.GROUP_ITEMS: {

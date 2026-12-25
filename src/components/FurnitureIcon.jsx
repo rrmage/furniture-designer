@@ -406,6 +406,122 @@ function FurnitureIcon({ type, color, size = 44, className = '' }) {
       );
       break;
 
+    case 'door':
+      art = (
+        <>
+          <rect x="11" y="7" width="26" height="35" rx="1.5" fill={dark} {...stroke} />
+          <rect x="14" y="10" width="20" height="32" fill={base} {...stroke} />
+          <rect x="17" y="13" width="14" height="12" rx="1" fill={light} fillOpacity="0.4" {...stroke} />
+          <rect x="17" y="28" width="14" height="10" rx="1" fill={light} fillOpacity="0.4" {...stroke} />
+          <circle cx="31" cy="26" r="1.6" fill="#3a332b" />
+        </>
+      );
+      break;
+
+    case 'double-door':
+      art = (
+        <>
+          <rect x="7" y="8" width="34" height="34" rx="1.5" fill={dark} {...stroke} />
+          <rect x="10" y="11" width="13.5" height="31" fill={base} {...stroke} />
+          <rect x="24.5" y="11" width="13.5" height="31" fill={base} {...stroke} />
+          <circle cx="21" cy="26" r="1.3" fill="#3a332b" />
+          <circle cx="27" cy="26" r="1.3" fill="#3a332b" />
+        </>
+      );
+      break;
+
+    case 'sliding-door':
+      art = (
+        <>
+          <rect x="6" y="10" width="36" height="30" rx="1.5" fill="#2c3138" {...stroke} />
+          <rect x="9" y="13" width="15" height="24" fill="#cde4f5" {...stroke} />
+          <rect x="22" y="13" width="16" height="24" fill="#dcecf8" fillOpacity="0.9" {...stroke} />
+          <line x1="12" y1="20" x2="18" y2="14" stroke="#ffffff" strokeWidth="1.3" />
+          <line x1="25" y1="22" x2="31" y2="16" stroke="#ffffff" strokeWidth="1.3" />
+          <rect x="23.5" y="22" width="1.6" height="6" rx="0.8" fill="#2c3138" />
+        </>
+      );
+      break;
+
+    case 'opening':
+      art = (
+        <>
+          <path d="M9 41 V22 A15 15 0 0 1 39 22 V41 Z" fill={dark} {...stroke} />
+          <path d="M13 41 V22 A11 11 0 0 1 35 22 V41 Z" fill="#f4f1ec" {...stroke} />
+        </>
+      );
+      break;
+
+    case 'window':
+      art = (
+        <>
+          <rect x="8" y="11" width="32" height="26" rx="1.5" fill="#eef1f4" stroke="#475569" strokeWidth="1.6" />
+          <rect x="11" y="14" width="12" height="20" fill="#cde4f5" stroke="#64748b" strokeWidth="1" />
+          <rect x="25" y="14" width="12" height="20" fill="#cde4f5" stroke="#64748b" strokeWidth="1" />
+          <line x1="13" y1="20" x2="18" y2="15" stroke="#ffffff" strokeWidth="1.3" />
+          <line x1="27" y1="20" x2="32" y2="15" stroke="#ffffff" strokeWidth="1.3" />
+          <rect x="6" y="37" width="36" height="3.5" rx="1" fill="#cbd5e1" stroke="#64748b" strokeWidth="0.9" />
+        </>
+      );
+      break;
+
+    case 'window-wide':
+      art = (
+        <>
+          <rect x="5" y="12" width="38" height="24" rx="1.5" fill="#2b3036" {...stroke} />
+          <rect x="8" y="15" width="9.5" height="18" fill="#cde4f5" />
+          <rect x="19.2" y="15" width="9.5" height="18" fill="#cde4f5" />
+          <rect x="30.5" y="15" width="9.5" height="18" fill="#cde4f5" />
+          <line x1="9.5" y1="21" x2="14" y2="16.5" stroke="#ffffff" strokeWidth="1.2" />
+          <line x1="21" y1="21" x2="25.5" y2="16.5" stroke="#ffffff" strokeWidth="1.2" />
+          <rect x="4" y="36" width="40" height="3.5" rx="1" fill="#475569" />
+        </>
+      );
+      break;
+
+    case 'partition':
+      art = (
+        <>
+          <rect x="6" y="12" width="36" height="24" rx="1.5" fill={base} {...stroke} />
+          <rect x="6" y="32" width="36" height="4" fill={dark} {...stroke} />
+          <line x1="6" y1="12" x2="42" y2="12" stroke={dark} strokeWidth="2" />
+        </>
+      );
+      break;
+
+    case 'half-wall':
+      art = (
+        <>
+          <rect x="6" y="22" width="36" height="16" rx="1.5" fill={base} {...stroke} />
+          <rect x="5" y="20" width="38" height="4" rx="1" fill={dark} {...stroke} />
+          <rect x="6" y="34" width="36" height="4" fill={dark} {...stroke} />
+        </>
+      );
+      break;
+
+    case 'glass-partition':
+      art = (
+        <>
+          <rect x="6" y="9" width="36" height="30" rx="1" fill="#cde4f5" stroke="#2b3036" strokeWidth="2" />
+          <line x1="18" y1="9" x2="18" y2="39" stroke="#2b3036" strokeWidth="1.8" />
+          <line x1="30" y1="9" x2="30" y2="39" stroke="#2b3036" strokeWidth="1.8" />
+          <line x1="6" y1="24" x2="42" y2="24" stroke="#2b3036" strokeWidth="1.8" />
+        </>
+      );
+      break;
+
+    case 'slat-partition':
+      art = (
+        <>
+          {[9, 15, 21, 27, 33, 39].map((x) => (
+            <rect key={x} x={x - 1.5} y="8" width="3" height="32" rx="0.8" fill={base} {...stroke} />
+          ))}
+          <rect x="6" y="7" width="36" height="3" rx="1" fill={dark} />
+          <rect x="6" y="38" width="36" height="3" rx="1" fill={dark} />
+        </>
+      );
+      break;
+
     // Primitives (shown in the properties panel)
     case 'cylinder':
       art = (

@@ -2,6 +2,17 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { normalizeRotation } from '../utils/rotation'
 import {
+  IDB_STORES,
+  deleteTextureRecord,
+  getAllTextureEntries,
+  idbDelete,
+  idbGet,
+  idbPut,
+  isIndexedDBAvailable,
+  putTextureRecord,
+  syncTextureRecords,
+} from '../utils/idb'
+import {
   clampItemToRooms,
   clampRulerMeasurementsToRooms,
   findRoomPlacement,
@@ -16,14 +27,24 @@ import {
   roomsFromLegacy,
 } from '../utils/rooms'
 import { formatDistance } from '../utils/measure'
+import { DEFAULT_PALETTE_ID, ROOM_PALETTES, isValidHexColor, normalizeRoomSurface, resolveRoomSurface } from '../utils/palettes'
+import { FLOOR_TEXTURES, WALL_TEXTURES } from '../utils/primitives'
 import {
   applyRoomRemoveToDoc,
   applyRoomResizeToDoc,
+  applyRoomSurfaceToDoc,
   createDocSnapshot,
   docsEqual,
   normalizeItem,
   normalizeMeasurementData,
 } from '../utils/document'
+import {
+  clampOpeningToHost,
+  clampOpeningsToHosts,
+  findNearestWallAnchor,
+  getHostWallGeometry,
+  normalizeOpening,
+} from '../utils/architecture'
 import {
   HISTORY_ACTIONS,
   HISTORY_STATUS,
@@ -44,8 +65,166 @@ const generateId = () => {
   return lastId
 }
 
-// Active drag transaction (used to group all live drag moves into one edit).
+// IndexedDB persistence adapter for Zustand (uses structured cloning — zero JSON.stringify stalls).
+// Custom textures are stored as binary Blobs in the `textures` object store and
+// re-attached here during hydration so floor/wall texture references validate immediately.
+function createProjectIDBStorage() {
+  const WRITE_DEBOUNCE_MS = 250;
+  let pendingTimer = null;
+  let pendingWrite = null;
+  let flushHookInstalled = false;
+
+  const flushPendingWrite = () => {
+    if (pendingTimer !== null) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
+    if (!pendingWrite) return;
+    const { name, value } = pendingWrite;
+    pendingWrite = null;
+    if (isIndexedDBAvailable()) {
+      idbPut(IDB_STORES.KV, value, name).catch((err) => {
+        console.warn('Failed to persist project state in IndexedDB:', err);
+      });
+    } else {
+      try {
+        localStorage.setItem(name, JSON.stringify(value));
+      } catch {
+        // Ignore fallback quota failures
+      }
+    }
+  };
+
+  const installFlushHook = () => {
+    if (flushHookInstalled || typeof window === 'undefined') return;
+    flushHookInstalled = true;
+    window.addEventListener('pagehide', flushPendingWrite);
+    window.addEventListener('beforeunload', flushPendingWrite);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushPendingWrite();
+    });
+  };
+
+  const migrateFromLegacyLocalStorage = async (name) => {
+    let raw = null;
+    try {
+      raw = localStorage.getItem(name);
+    } catch {
+      return null;
+    }
+    if (!raw) return null;
+
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      const legacyState = parsed.state && typeof parsed.state === 'object' ? { ...parsed.state } : {};
+      const legacyTextures = Array.isArray(legacyState.customTextures)
+        ? legacyState.customTextures.filter((t) => t && typeof t.id === 'string' && typeof t.dataUrl === 'string')
+        : [];
+      delete legacyState.customTextures;
+
+      const cleaned = { ...parsed, state: legacyState };
+      if (legacyTextures.length > 0) {
+        await syncTextureRecords(legacyTextures);
+      }
+      await idbPut(IDB_STORES.KV, cleaned, name);
+      try {
+        localStorage.removeItem(name);
+      } catch {
+        // Ignore cleanup failures
+      }
+      return { cleaned, textures: legacyTextures };
+    } catch (err) {
+      console.warn('Legacy localStorage migration skipped:', err);
+      return null;
+    }
+  };
+
+  return {
+    getItem: async (name) => {
+      installFlushHook();
+      if (!isIndexedDBAvailable()) {
+        try {
+          const raw = localStorage.getItem(name);
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      }
+
+      try {
+        let stored = await idbGet(IDB_STORES.KV, name);
+        let textures = null;
+
+        if (!stored) {
+          const migrated = await migrateFromLegacyLocalStorage(name);
+          if (migrated) {
+            stored = migrated.cleaned;
+            textures = migrated.textures;
+          }
+        }
+
+        if (textures === null) {
+          textures = await getAllTextureEntries();
+        }
+
+        if (!stored && textures.length === 0) return null;
+
+        const base = stored && typeof stored === 'object' ? stored : { state: {}, version: 0 };
+        return {
+          ...base,
+          state: {
+            ...(base.state && typeof base.state === 'object' ? base.state : {}),
+            customTextures: textures,
+          },
+        };
+      } catch (err) {
+        console.warn('Failed to hydrate project from IndexedDB:', err);
+        return null;
+      }
+    },
+
+    setItem: (name, value) => {
+      installFlushHook();
+      const safeState = value?.state && typeof value.state === 'object'
+        ? { ...value.state }
+        : value?.state;
+      if (safeState && 'customTextures' in safeState) {
+        delete safeState.customTextures;
+      }
+      const nextValue = value && typeof value === 'object'
+        ? { ...value, state: safeState }
+        : value;
+
+      pendingWrite = { name, value: nextValue };
+      if (pendingTimer !== null) clearTimeout(pendingTimer);
+      pendingTimer = setTimeout(flushPendingWrite, WRITE_DEBOUNCE_MS);
+    },
+
+    removeItem: async (name) => {
+      if (pendingWrite?.name === name) {
+        pendingWrite = null;
+        if (pendingTimer !== null) {
+          clearTimeout(pendingTimer);
+          pendingTimer = null;
+        }
+      }
+      if (isIndexedDBAvailable()) {
+        await idbDelete(IDB_STORES.KV, name);
+      } else {
+        try {
+          localStorage.removeItem(name);
+        } catch {
+          // Ignore
+        }
+      }
+    },
+  };
+}
+
+// Active drag transactions (used to group all live drag moves into one edit).
 let activeMove = null
+let activeOpeningMove = null
 
 const INITIAL_DOC = {
   rooms: roomsFromLegacy({
@@ -55,6 +234,7 @@ const INITIAL_DOC = {
     roomHeight3D: 270,
   }),
   furniture: [],
+  openings: [],
   measurements: [],
 }
 
@@ -185,7 +365,17 @@ const selectionForDoc = (state, doc, extras = {}) => {
   ) {
     selectedId = selectedIds[selectedIds.length - 1]
   }
-  return { selectedId, selectedIds }
+  const openingIds = new Set((doc.openings || []).map(op => op.id))
+  let selectedOpeningId = extras.selectedOpeningId !== undefined
+    ? extras.selectedOpeningId
+    : state.selectedOpeningId
+  if (selectedOpeningId != null && !openingIds.has(selectedOpeningId)) {
+    selectedOpeningId = null
+  }
+  if (selectedId != null || selectedIds.length > 0) {
+    if (extras.selectedOpeningId === undefined) selectedOpeningId = null
+  }
+  return { selectedId, selectedIds, selectedOpeningId }
 }
 
 // Record a document edit in the history and update the document fields.
@@ -282,6 +472,11 @@ export const useStore = create(
       selectedId: null,
       selectedIds: [], // Multi-selection (for grouping)
 
+      // Architectural openings (doors, windows, archways hosted on walls/partitions)
+      openings: [],
+      selectedOpeningId: null,
+      draggingOpeningId: null,
+
       // Measurements (ruler lines and furniture-to-furniture gaps)
       measurements: [],
 
@@ -296,10 +491,25 @@ export const useStore = create(
       renderMode: 'schematic', // 'schematic' or 'realistic'
       lightingMode: 'day', // 'day' or 'evening'
       shadowsEnabled: true, // Soft ambient & directional shadows
+      sunIntensity: 1.0, // Multiplier (0 - 2.5) for directional sun key light
+      ambientIntensity: 1.0, // Multiplier (0.2 - 2.0) for hemisphere & ambient fill
+      sunAzimuth: 38, // Degrees (-180 to 180) rotating sun around the room
+      sunElevation: 52, // Degrees (15 to 85) controlling shadow length
+      shadowSoftness: 3, // PCFSoftShadowMap blur radius (0 - 8)
+      shadowIntensity: 1.0, // Shadow contrast / darkening factor (0.25 - 1.5)
       snapToGrid: false, // Snap dragged/dropped furniture to grid lines
       gridSize: 10, // Grid cell spacing in centimetres
+      showDimensions: true, // Live W/D/H dimension callouts on selected furniture
       walkthroughMode: false, // First-person eye-level VR walkthrough inside rooms
       eyeHeight: 165, // Camera height in cm (120 seated, 165 standing)
+      roomPaletteId: DEFAULT_PALETTE_ID, // Predefined interior design scheme
+      customWallColor: null, // Optional hex override for walls
+      customFloorColor: null, // Optional hex override for floors
+      floorTextureId: 'hardwood', // Built-in FLOOR_TEXTURES id or 'custom:<id>'
+      wallTextureId: 'plaster', // Built-in WALL_TEXTURES id or 'custom:<id>'
+      floorTextureRepeat: 3, // Tiling scale for room floor texture (1 - 8)
+      wallTextureRepeat: 2, // Tiling scale for room wall texture (1 - 6)
+      customTextures: [], // User-uploaded patterns: [{ id, name, dataUrl, createdAt }]
       editMode: false, // Edit mode for dragging/transforming items
       measureMode: false, // Ruler / furniture distance mode (2D only)
 
@@ -424,7 +634,68 @@ export const useStore = create(
 
       setShadowsEnabled: (enabled) => set({ shadowsEnabled: Boolean(enabled) }),
 
+      setSunIntensity: (value) => {
+        const next = Number(value);
+        if (!Number.isFinite(next)) return;
+        set({ sunIntensity: Math.max(0, Math.min(2.5, Math.round(next * 100) / 100)) });
+      },
+
+      setAmbientIntensity: (value) => {
+        const next = Number(value);
+        if (!Number.isFinite(next)) return;
+        set({ ambientIntensity: Math.max(0.2, Math.min(2, Math.round(next * 100) / 100)) });
+      },
+
+      setSunAzimuth: (value) => {
+        const next = Number(value);
+        if (!Number.isFinite(next)) return;
+        set({ sunAzimuth: Math.max(-180, Math.min(180, Math.round(next))) });
+      },
+
+      setSunElevation: (value) => {
+        const next = Number(value);
+        if (!Number.isFinite(next)) return;
+        set({ sunElevation: Math.max(15, Math.min(85, Math.round(next))) });
+      },
+
+      setShadowSoftness: (value) => {
+        const next = Number(value);
+        if (!Number.isFinite(next)) return;
+        set({ shadowSoftness: Math.max(0, Math.min(8, Math.round(next * 2) / 2)) });
+      },
+
+      setShadowIntensity: (value) => {
+        const next = Number(value);
+        if (!Number.isFinite(next)) return;
+        set({ shadowIntensity: Math.max(0.25, Math.min(1.5, Math.round(next * 100) / 100)) });
+      },
+
+      applyLightingPreset: (preset) => {
+        if (!preset || typeof preset !== 'object') return;
+        set({
+          lightingMode: preset.lightingMode === 'evening' ? 'evening' : 'day',
+          sunIntensity: preset.sunIntensity ?? 1.0,
+          ambientIntensity: preset.ambientIntensity ?? 1.0,
+          sunAzimuth: preset.sunAzimuth ?? 38,
+          sunElevation: preset.sunElevation ?? 52,
+          shadowSoftness: preset.shadowSoftness ?? 3,
+          shadowIntensity: preset.shadowIntensity ?? 1.0,
+        });
+      },
+
+      resetLightingSettings: () => set({
+        sunIntensity: 1.0,
+        ambientIntensity: 1.0,
+        sunAzimuth: 38,
+        sunElevation: 52,
+        shadowSoftness: 3,
+        shadowIntensity: 1.0,
+        shadowsEnabled: true,
+      }),
+
       setSnapToGrid: (enabled) => set({ snapToGrid: Boolean(enabled) }),
+
+      setShowDimensions: (enabled) => set({ showDimensions: Boolean(enabled) }),
 
       setGridSize: (size) => {
         const next = Math.round(Number(size));
@@ -441,6 +712,7 @@ export const useStore = create(
               measureMode: false,
               selectedId: null,
               selectedIds: [],
+              selectedOpeningId: null,
             }
           : { walkthroughMode: false }
       )),
@@ -449,6 +721,257 @@ export const useStore = create(
         const next = Math.round(Number(height));
         if (!Number.isFinite(next)) return;
         set({ eyeHeight: Math.max(80, Math.min(220, next)) });
+      },
+
+      setRoomSurface: (roomId, surfacePatch, actionLabel = null, coalesceTopic = null) => set((state) => {
+        const targetId = resolveActiveRoomId(state.rooms, roomId ?? state.activeRoomId)
+        const target = state.rooms.find(r => r.id === targetId)
+        if (!target) return state
+
+        const before = createDocSnapshot(state)
+        const nextDoc = applyRoomSurfaceToDoc(before, targetId, surfacePatch)
+
+        // When project only has 1 room, also keep project-level defaults in sync
+        // so newly added rooms start harmoniously with the existing room.
+        const defaultMirror = {}
+        if (state.rooms.length === 1 && surfacePatch && typeof surfacePatch === 'object') {
+          if (surfacePatch.paletteId !== undefined) defaultMirror.roomPaletteId = surfacePatch.paletteId
+          if (surfacePatch.wallColor !== undefined) defaultMirror.customWallColor = surfacePatch.wallColor
+          if (surfacePatch.floorColor !== undefined) defaultMirror.customFloorColor = surfacePatch.floorColor
+          if (surfacePatch.floorTextureId !== undefined) defaultMirror.floorTextureId = surfacePatch.floorTextureId
+          if (surfacePatch.wallTextureId !== undefined) defaultMirror.wallTextureId = surfacePatch.wallTextureId
+          if (surfacePatch.floorTextureRepeat !== undefined) defaultMirror.floorTextureRepeat = surfacePatch.floorTextureRepeat
+          if (surfacePatch.wallTextureRepeat !== undefined) defaultMirror.wallTextureRepeat = surfacePatch.wallTextureRepeat
+        } else if (state.rooms.length === 1 && surfacePatch === null) {
+          defaultMirror.customWallColor = null
+          defaultMirror.customFloorColor = null
+        }
+
+        if (docsEqual(before, nextDoc)) {
+          return Object.keys(defaultMirror).length > 0 ? defaultMirror : state
+        }
+
+        const label = actionLabel || `Updated finish · ${target.name}`
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.UPDATE_ROOM_SURFACE,
+          '🎨',
+          label,
+          {
+            roomId: targetId,
+            surface: surfacePatch,
+            ...(coalesceTopic ? { coalesceKey: `surface:${targetId}:${coalesceTopic}` } : {}),
+          }
+        )
+        return {
+          ...commitDocEdit(state, nextDoc, entry),
+          ...defaultMirror,
+        }
+      }),
+
+      setRoomPalette: (paletteId, roomId) => {
+        const preset = ROOM_PALETTES.find((p) => p.id === paletteId)
+        if (!preset) return
+        get().setRoomSurface(
+          roomId,
+          { paletteId, wallColor: null, floorColor: null },
+          `Applied ${preset.name} palette`
+        )
+      },
+
+      setCustomWallColor: (color, roomId) => {
+        if (color === null) {
+          get().setRoomSurface(roomId, { wallColor: null }, 'Reset wall color')
+          return
+        }
+        if (isValidHexColor(color)) {
+          get().setRoomSurface(
+            roomId,
+            { wallColor: color.trim().toLowerCase() },
+            'Changed wall color',
+            'wallColor'
+          )
+        }
+      },
+
+      setCustomFloorColor: (color, roomId) => {
+        if (color === null) {
+          get().setRoomSurface(roomId, { floorColor: null }, 'Reset floor color')
+          return
+        }
+        if (isValidHexColor(color)) {
+          get().setRoomSurface(
+            roomId,
+            { floorColor: color.trim().toLowerCase() },
+            'Changed floor color',
+            'floorColor'
+          )
+        }
+      },
+
+      resetRoomPalette: (roomId) => {
+        get().setRoomSurface(roomId, { wallColor: null, floorColor: null }, 'Reset custom colors')
+      },
+
+      resetRoomSurface: (roomId) => {
+        get().setRoomSurface(roomId, null, 'Reset room surfaces to defaults')
+      },
+
+      applyRoomSurfaceToAll: (sourceRoomId) => set((state) => {
+        const targetId = resolveActiveRoomId(state.rooms, sourceRoomId ?? state.activeRoomId)
+        const sourceRoom = state.rooms.find(r => r.id === targetId) || state.rooms[0]
+        if (!sourceRoom) return state
+
+        const resolved = resolveRoomSurface(
+          sourceRoom,
+          {
+            roomPaletteId: state.roomPaletteId,
+            customWallColor: state.customWallColor,
+            customFloorColor: state.customFloorColor,
+            floorTextureId: state.floorTextureId,
+            wallTextureId: state.wallTextureId,
+            floorTextureRepeat: state.floorTextureRepeat,
+            wallTextureRepeat: state.wallTextureRepeat,
+          },
+          'day',
+          state.customTextures
+        )
+        const uniformSurface = normalizeRoomSurface({
+          paletteId: resolved.paletteId,
+          wallColor: sourceRoom.surface?.wallColor !== undefined
+            ? sourceRoom.surface.wallColor
+            : (resolved.isCustomColors ? resolved.wallBase : null),
+          floorColor: sourceRoom.surface?.floorColor !== undefined
+            ? sourceRoom.surface.floorColor
+            : (resolved.isCustomColors ? resolved.floorBase : null),
+          floorTextureId: resolved.floorTextureId,
+          wallTextureId: resolved.wallTextureId,
+          floorTextureRepeat: resolved.floorTextureRepeat,
+          wallTextureRepeat: resolved.wallTextureRepeat,
+        })
+
+        const updates = state.rooms.map(r => ({ roomId: r.id, surface: uniformSurface }))
+        const before = createDocSnapshot(state)
+        let nextDoc = before
+        for (const u of updates) {
+          nextDoc = applyRoomSurfaceToDoc(nextDoc, u.roomId, u.surface)
+        }
+
+        const defaultUpdates = {
+          roomPaletteId: resolved.paletteId,
+          customWallColor: uniformSurface?.wallColor ?? null,
+          customFloorColor: uniformSurface?.floorColor ?? null,
+          floorTextureId: resolved.floorTextureId,
+          wallTextureId: resolved.wallTextureId,
+          floorTextureRepeat: resolved.floorTextureRepeat,
+          wallTextureRepeat: resolved.wallTextureRepeat,
+        }
+
+        if (docsEqual(before, nextDoc)) return defaultUpdates
+
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.UPDATE_ROOM_SURFACE,
+          '🎨',
+          `Applied ${sourceRoom.name} finish to all rooms`,
+          { updates }
+        )
+        return {
+          ...commitDocEdit(state, nextDoc, entry),
+          ...defaultUpdates,
+        }
+      }),
+
+      setFloorTextureId: (textureId, roomId) => {
+        if (typeof textureId !== 'string') return;
+        const validBuiltIn = FLOOR_TEXTURES.some((t) => t.id === textureId);
+        const validCustom = textureId.startsWith('custom:') &&
+          get().customTextures.some((c) => `custom:${c.id}` === textureId);
+        if (validBuiltIn || validCustom) {
+          get().setRoomSurface(roomId, { floorTextureId: textureId }, 'Changed floor texture');
+        }
+      },
+
+      setWallTextureId: (textureId, roomId) => {
+        if (typeof textureId !== 'string') return;
+        const validBuiltIn = WALL_TEXTURES.some((t) => t.id === textureId);
+        const validCustom = textureId.startsWith('custom:') &&
+          get().customTextures.some((c) => `custom:${c.id}` === textureId);
+        if (validBuiltIn || validCustom) {
+          get().setRoomSurface(roomId, { wallTextureId: textureId }, 'Changed wall texture');
+        }
+      },
+
+      setFloorTextureRepeat: (repeat, roomId) => {
+        const next = Number(repeat);
+        if (!Number.isFinite(next)) return;
+        const clamped = Math.max(1, Math.min(8, Math.round(next * 2) / 2));
+        get().setRoomSurface(roomId, { floorTextureRepeat: clamped }, 'Adjusted floor texture scale', 'floorRepeat');
+      },
+
+      setWallTextureRepeat: (repeat, roomId) => {
+        const next = Number(repeat);
+        if (!Number.isFinite(next)) return;
+        const clamped = Math.max(1, Math.min(6, Math.round(next * 2) / 2));
+        get().setRoomSurface(roomId, { wallTextureRepeat: clamped }, 'Adjusted wall texture scale', 'wallRepeat');
+      },
+
+      addCustomTexture: ({ name, dataUrl }) => {
+        if (!dataUrl || typeof dataUrl !== 'string') return null;
+        const entry = {
+          id: `tex-${generateId()}`,
+          name: (typeof name === 'string' && name.trim() ? name.trim() : 'Custom Pattern').slice(0, 28),
+          dataUrl,
+          createdAt: Date.now(),
+        };
+        set((state) => ({
+          customTextures: [entry, ...state.customTextures].slice(0, 100),
+        }));
+        if (isIndexedDBAvailable()) {
+          putTextureRecord(entry).catch((err) => {
+            console.warn('Failed to persist custom texture in IndexedDB:', err);
+          });
+        }
+        return entry;
+      },
+
+      removeCustomTexture: (id) => {
+        set((state) => {
+          const customKey = `custom:${id}`;
+          const stripRoomTex = (room) => {
+            if (!room.surface) return room;
+            const nextSurf = { ...room.surface };
+            let modified = false;
+            if (nextSurf.floorTextureId === customKey) {
+              delete nextSurf.floorTextureId;
+              modified = true;
+            }
+            if (nextSurf.wallTextureId === customKey) {
+              delete nextSurf.wallTextureId;
+              modified = true;
+            }
+            if (!modified) return room;
+            if (Object.keys(nextSurf).length === 0) {
+              const { surface: _r, ...rest } = room;
+              return rest;
+            }
+            return { ...room, surface: nextSurf };
+          };
+          return {
+            customTextures: state.customTextures.filter((t) => t.id !== id),
+            floorTextureId: state.floorTextureId === customKey ? 'hardwood' : state.floorTextureId,
+            wallTextureId: state.wallTextureId === customKey ? 'plaster' : state.wallTextureId,
+            rooms: state.rooms.map(stripRoomTex),
+            furniture: state.furniture.map((item) => {
+              if (item.customTextureId !== id) return item;
+              const { customTextureId: _removed, ...rest } = item;
+              return rest;
+            }),
+          };
+        });
+        if (isIndexedDBAvailable()) {
+          deleteTextureRecord(id).catch((err) => {
+            console.warn('Failed to delete custom texture from IndexedDB:', err);
+          });
+        }
       },
 
       // Edit mode and measure mode are mutually exclusive.
@@ -467,6 +990,7 @@ export const useStore = create(
               walkthroughMode: false,
               selectedId: null,
               selectedIds: [],
+              selectedOpeningId: null,
             }
           : { measureMode: false }
       )),
@@ -506,9 +1030,12 @@ export const useStore = create(
         }
         if (JSON.stringify(previous) === JSON.stringify(next)) return state
 
+        const furniture = state.furniture.map(item => (item.id === id ? next : item))
+        const openings = clampOpeningsToHosts(state.openings, state.rooms, furniture)
         const nextDoc = {
           ...createDocSnapshot(state),
-          furniture: state.furniture.map(item => (item.id === id ? next : item)),
+          furniture,
+          openings,
         }
         const fields = toHistoryFields(updates)
         const { icon, label } = describeItemUpdate(previous.name || 'item', fields)
@@ -668,6 +1195,9 @@ export const useStore = create(
         const nextDoc = {
           ...createDocSnapshot(state),
           furniture: state.furniture.filter(i => i.id !== id),
+          openings: state.openings.filter(
+            op => !(op.hostType === 'partition' && op.partitionId === id)
+          ),
           measurements: state.measurements.filter(m =>
             !(m.type === 'furniture' && (m.itemA === id || m.itemB === id))
           ),
@@ -682,10 +1212,12 @@ export const useStore = create(
       }),
 
       clearFurniture: () => set((state) => {
-        if (state.furniture.length === 0) return state
+        const hasPartitionOpenings = state.openings.some(op => op.hostType === 'partition')
+        if (state.furniture.length === 0 && !hasPartitionOpenings) return state
         const nextDoc = {
           ...createDocSnapshot(state),
           furniture: [],
+          openings: state.openings.filter(op => op.hostType !== 'partition'),
           // Ruler annotations are independent of furniture; gaps are not.
           measurements: state.measurements.filter(m => m.type === 'ruler'),
         }
@@ -693,6 +1225,283 @@ export const useStore = create(
           HISTORY_ACTIONS.CLEAR_FURNITURE,
           '🧹',
           'Cleared all furniture'
+        )
+        return commitDocEdit(state, nextDoc, entry)
+      }),
+
+      // ---- Architectural openings (doors, windows, archways) ----
+      selectOpening: (id) => set((state) => (
+        state.openings.some(o => o.id === id)
+          ? { selectedOpeningId: id, selectedId: null, selectedIds: [] }
+          : { selectedOpeningId: null }
+      )),
+
+      getSelectedOpening: () => {
+        const state = get()
+        return state.openings.find(o => o.id === state.selectedOpeningId) || null
+      },
+
+      addOpening: (openingData) => set((state) => {
+        const raw = normalizeOpening({ ...openingData, id: generateId() })
+        if (!raw) return state
+        const placed = clampOpeningToHost(raw, state.rooms, state.furniture)
+        if (!placed) return state
+
+        const nextDoc = {
+          ...createDocSnapshot(state),
+          openings: [...state.openings, placed],
+        }
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.ADD_OPENING,
+          '🚪',
+          `Added ${placed.name}`,
+          { opening: placed }
+        )
+        return commitDocEdit(state, nextDoc, entry, {
+          selectedId: null,
+          selectedIds: [],
+          selectedOpeningId: placed.id,
+        })
+      }),
+
+      addOpeningToActiveRoom: (catalogItem) => set((state) => {
+        const room = getActiveRoom(state.rooms, state.activeRoomId) || state.rooms[0]
+        if (!room) return state
+
+        const isWindow = catalogItem.kind === 'window' || catalogItem.kind === 'window-wide'
+        const candidateWalls = isWindow ? ['top', 'right', 'left', 'bottom'] : ['bottom', 'right', 'left', 'top']
+        let chosen = { hostType: 'room', roomId: room.id, wall: candidateWalls[0], offset: room.width / 2 }
+
+        for (const wall of candidateWalls) {
+          const geom = getHostWallGeometry({ hostType: 'room', roomId: room.id, wall }, state.rooms, state.furniture)
+          if (!geom || geom.length < 50) continue
+          const effW = Math.min(Number(catalogItem.width) || 90, geom.length - 4)
+          const existing = state.openings.filter(
+            (o) => o.hostType === 'room' && o.roomId === room.id && o.wall === wall
+          )
+          // Try center first, then 25%/75%, otherwise pick wall with fewest openings
+          const probes = [geom.length / 2, geom.length * 0.25, geom.length * 0.75]
+          const freeOffset = probes.find((off) =>
+            existing.every((ex) => Math.abs(ex.offset - off) >= (ex.width + effW) / 2 + 10)
+          )
+          if (freeOffset !== undefined) {
+            chosen = { hostType: 'room', roomId: room.id, wall, offset: Math.round(freeOffset) }
+            break
+          }
+        }
+
+        const raw = normalizeOpening({
+          ...catalogItem,
+          id: generateId(),
+          ...chosen,
+        })
+        const placed = clampOpeningToHost(raw, state.rooms, state.furniture)
+        if (!placed) return state
+
+        const nextDoc = {
+          ...createDocSnapshot(state),
+          openings: [...state.openings, placed],
+        }
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.ADD_OPENING,
+          isWindow ? '🪟' : '🚪',
+          `Added ${placed.name} to ${room.name}`,
+          { opening: placed }
+        )
+        return commitDocEdit(state, nextDoc, entry, {
+          selectedId: null,
+          selectedIds: [],
+          selectedOpeningId: placed.id,
+        })
+      }),
+
+      updateOpening: (id, updates) => set((state) => {
+        const previous = state.openings.find(o => o.id === id)
+        if (!previous) return state
+        let merged = { ...previous, ...updates }
+        if (updates.kind && updates.kind !== previous.kind) {
+          const prevWasWindow = previous.kind === 'window' || previous.kind === 'window-wide'
+          const nextIsWindow = updates.kind === 'window' || updates.kind === 'window-wide'
+          const isOldDefaultName = Object.values(state.openings).some(() => false) || true
+          if (isOldDefaultName && updates.name === undefined) {
+            const presets = {
+              door: 'Interior Door',
+              'double-door': 'Double Door',
+              'sliding-door': 'Sliding Glass Door',
+              opening: 'Archway / Passage',
+              window: 'Window',
+              'window-wide': 'Panoramic Window',
+            }
+            if (presets[updates.kind]) merged.name = presets[updates.kind]
+          }
+          if (prevWasWindow !== nextIsWindow && updates.sillHeight === undefined) {
+            merged.sillHeight = nextIsWindow ? 85 : 0
+          }
+          if (updates.kind === 'opening' && updates.archTop === undefined) {
+            merged.archTop = true
+          } else if (previous.kind === 'opening' && updates.kind !== 'opening' && updates.archTop === undefined) {
+            merged.archTop = false
+          }
+        }
+
+        const next = clampOpeningToHost(normalizeOpening(merged, id), state.rooms, state.furniture)
+        if (!next || JSON.stringify(previous) === JSON.stringify(next)) return state
+
+        const nextDoc = {
+          ...createDocSnapshot(state),
+          openings: state.openings.map(o => (o.id === id ? next : o)),
+        }
+        const fields = {}
+        for (const k of Object.keys(next)) {
+          if (next[k] !== previous[k]) fields[k] = next[k]
+        }
+        const keys = Object.keys(fields).sort().join(',')
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.UPDATE_OPENING,
+          '🚪',
+          `Edited ${next.name}`,
+          {
+            openingId: id,
+            fields,
+            coalesceKey: `opening:${id}:${keys}`,
+          }
+        )
+        return commitDocEdit(state, nextDoc, entry)
+      }),
+
+      beginOpeningMove: (id) => {
+        if (activeOpeningMove) get().endOpeningMove()
+        const state = get()
+        const op = state.openings.find(o => o.id === id)
+        if (!op) return
+        activeOpeningMove = {
+          before: {
+            hostType: op.hostType,
+            roomId: op.roomId,
+            wall: op.wall,
+            partitionId: op.partitionId,
+            offset: op.offset,
+          },
+        }
+        set({ interactionActive: true, draggingOpeningId: id })
+      },
+
+      endOpeningMove: () => {
+        const state = get()
+        const tx = activeOpeningMove
+        activeOpeningMove = null
+        if (!tx) {
+          if (state.interactionActive || state.draggingOpeningId != null) {
+            set({ interactionActive: false, draggingOpeningId: null })
+          }
+          return
+        }
+        const op = state.openings.find(o => o.id === state.draggingOpeningId)
+        const changed = op && (
+          op.hostType !== tx.before.hostType ||
+          op.roomId !== tx.before.roomId ||
+          op.wall !== tx.before.wall ||
+          op.partitionId !== tx.before.partitionId ||
+          op.offset !== tx.before.offset
+        )
+        if (!changed) {
+          set({ interactionActive: false, draggingOpeningId: null })
+          return
+        }
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.MOVE_OPENING,
+          '✥',
+          `Moved ${op.name}`,
+          {
+            openingId: op.id,
+            hostType: op.hostType,
+            roomId: op.roomId,
+            wall: op.wall,
+            partitionId: op.partitionId,
+            offset: op.offset,
+          }
+        )
+        const { base, entries } = appendHistoryEntry(state.historyBase, state.historyEntries, entry)
+        set({
+          historyBase: base,
+          historyEntries: entries,
+          interactionActive: false,
+          draggingOpeningId: null,
+        })
+      },
+
+      moveOpening: (id, target) => set((state) => {
+        const op = state.openings.find(o => o.id === id)
+        if (!op) return state
+
+        let nextHost = {
+          hostType: target.hostType ?? op.hostType,
+          roomId: target.roomId !== undefined ? target.roomId : op.roomId,
+          wall: target.wall !== undefined ? target.wall : op.wall,
+          partitionId: target.partitionId !== undefined ? target.partitionId : op.partitionId,
+          offset: target.offset ?? op.offset,
+        }
+
+        if (Number.isFinite(Number(target?.x)) && Number.isFinite(Number(target?.y))) {
+          const anchor = findNearestWallAnchor(
+            Number(target.x),
+            Number(target.y),
+            state.rooms,
+            state.furniture,
+            op.width
+          )
+          if (!anchor) return state
+          let snappedOffset = anchor.offset
+          if (state.snapToGrid && state.gridSize > 0) {
+            snappedOffset = Math.round(snappedOffset / state.gridSize) * state.gridSize
+          }
+          nextHost = {
+            hostType: anchor.hostType,
+            roomId: anchor.hostType === 'room' ? anchor.roomId : null,
+            wall: anchor.hostType === 'room' ? anchor.wall : null,
+            partitionId: anchor.hostType === 'partition' ? anchor.partitionId : null,
+            offset: snappedOffset,
+          }
+        }
+
+        const next = clampOpeningToHost({ ...op, ...nextHost }, state.rooms, state.furniture)
+        if (!next || JSON.stringify(op) === JSON.stringify(next)) return state
+
+        const nextDoc = {
+          ...createDocSnapshot(state),
+          openings: state.openings.map(o => (o.id === id ? next : o)),
+        }
+        if (activeOpeningMove) return nextDoc
+
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.MOVE_OPENING,
+          '✥',
+          `Moved ${op.name}`,
+          {
+            openingId: id,
+            hostType: next.hostType,
+            roomId: next.roomId,
+            wall: next.wall,
+            partitionId: next.partitionId,
+            offset: next.offset,
+            coalesceKey: `moveOpening:${id}`,
+          }
+        )
+        return commitDocEdit(state, nextDoc, entry)
+      }),
+
+      removeOpening: (id) => set((state) => {
+        const op = state.openings.find(o => o.id === id)
+        if (!op) return state
+        const nextDoc = {
+          ...createDocSnapshot(state),
+          openings: state.openings.filter(o => o.id !== id),
+        }
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.REMOVE_OPENING,
+          '🗑️',
+          `Removed ${op.name}`,
+          { openingId: id }
         )
         return commitDocEdit(state, nextDoc, entry)
       }),
@@ -770,7 +1579,7 @@ export const useStore = create(
         const selectedIds = item.groupId != null
           ? state.furniture.filter(i => i.groupId === item.groupId).map(i => i.id)
           : [id]
-        return { selectedId: id, selectedIds }
+        return { selectedId: id, selectedIds, selectedOpeningId: null }
       }),
 
       toggleSelectFurniture: (id) => set((state) => {
@@ -787,13 +1596,14 @@ export const useStore = create(
 
         return {
           selectedIds,
+          selectedOpeningId: null,
           selectedId: selectedIds.includes(state.selectedId)
             ? state.selectedId
             : (selectedIds[selectedIds.length - 1] ?? null),
         }
       }),
 
-      clearSelection: () => set({ selectedId: null, selectedIds: [] }),
+      clearSelection: () => set({ selectedId: null, selectedIds: [], selectedOpeningId: null }),
 
       setViewMode: (mode) => set((state) => ({
         viewMode: mode,
@@ -804,7 +1614,9 @@ export const useStore = create(
 
       getTotalPrice: () => {
         const state = get()
-        return state.furniture.reduce((total, item) => total + (item.price || 0), 0)
+        const furnitureSum = state.furniture.reduce((total, item) => total + (item.price || 0), 0)
+        const openingSum = state.openings.reduce((total, op) => total + (op.price || 0), 0)
+        return furnitureSum + openingSum
       },
 
       // Rotate furniture in 3D (and keep it inside the room)
@@ -823,9 +1635,12 @@ export const useStore = create(
         )
         if (JSON.stringify(rotated) === JSON.stringify(item)) return state
 
+        const furniture = state.furniture.map(i => (i.id === id ? rotated : i))
+        const openings = clampOpeningsToHosts(state.openings, state.rooms, furniture)
         const nextDoc = {
           ...createDocSnapshot(state),
-          furniture: state.furniture.map(i => (i.id === id ? rotated : i)),
+          furniture,
+          openings,
         }
         const entry = buildHistoryEntry(
           HISTORY_ACTIONS.UPDATE_ITEM,
@@ -1051,8 +1866,6 @@ export const useStore = create(
         return JSON.stringify({
           version: 2,
           rooms: state.rooms,
-          // Legacy single-room block mirrors the active room so older builds
-          // can still open the file (they will see that room only).
           room: {
             name: active?.name || 'Room',
             width: active?.width || 500,
@@ -1060,7 +1873,18 @@ export const useStore = create(
             height3D: active?.height || 270,
           },
           furniture: state.furniture,
+          openings: state.openings,
           measurements: state.measurements,
+          palette: {
+            id: state.roomPaletteId,
+            customWallColor: state.customWallColor,
+            customFloorColor: state.customFloorColor,
+            floorTextureId: state.floorTextureId,
+            wallTextureId: state.wallTextureId,
+            floorTextureRepeat: state.floorTextureRepeat,
+            wallTextureRepeat: state.wallTextureRepeat,
+          },
+          customTextures: state.customTextures,
         }, null, 2)
       },
 
@@ -1087,6 +1911,11 @@ export const useStore = create(
           .filter(item => item && typeof item === 'object')
           .map(normalizeItem)
           .map(item => clampItemToRooms(item, rooms))
+        const openings = clampOpeningsToHosts(
+          Array.isArray(data.openings) ? data.openings : [],
+          rooms,
+          furniture
+        )
         const measurements = clampRulerMeasurementsToRooms(
           normalizeMeasurements(data.measurements, furniture),
           rooms
@@ -1094,13 +1923,13 @@ export const useStore = create(
         const importedDoc = {
           rooms,
           furniture,
+          openings,
           measurements,
         }
 
-        // Import starts a fresh history branch: the previous project becomes
-        // the base so the import itself can still be undone / reverted.
         const previousDoc = createDocSnapshot(get())
         activeMove = null
+        activeOpeningMove = null
         const entry = {
           id: generateId(),
           action: HISTORY_ACTIONS.REPLACE_PROJECT,
@@ -1111,14 +1940,64 @@ export const useStore = create(
           doc: importedDoc,
         }
 
+        const importedPalette = data.palette && typeof data.palette === 'object' ? data.palette : null
+        const nextPaletteId = importedPalette && ROOM_PALETTES.some((p) => p.id === importedPalette.id)
+          ? importedPalette.id
+          : get().roomPaletteId
+        const nextCustomWall = importedPalette && isValidHexColor(importedPalette.customWallColor)
+          ? importedPalette.customWallColor.trim().toLowerCase()
+          : (importedPalette ? null : get().customWallColor)
+        const nextCustomFloor = importedPalette && isValidHexColor(importedPalette.customFloorColor)
+          ? importedPalette.customFloorColor.trim().toLowerCase()
+          : (importedPalette ? null : get().customFloorColor)
+
+        const importedCustomTextures = Array.isArray(data.customTextures)
+          ? data.customTextures
+              .filter((t) => t && typeof t.id === 'string' && typeof t.dataUrl === 'string')
+              .slice(0, 100)
+          : get().customTextures
+        if (Array.isArray(data.customTextures) && isIndexedDBAvailable()) {
+          syncTextureRecords(importedCustomTextures).catch((err) => {
+            console.warn('Failed to sync imported custom textures to IndexedDB:', err);
+          });
+        }
+        const validFloorTex = (id) =>
+          typeof id === 'string' && (
+            FLOOR_TEXTURES.some((t) => t.id === id) ||
+            (id.startsWith('custom:') && importedCustomTextures.some((c) => `custom:${c.id}` === id))
+          )
+        const validWallTex = (id) =>
+          typeof id === 'string' && (
+            WALL_TEXTURES.some((t) => t.id === id) ||
+            (id.startsWith('custom:') && importedCustomTextures.some((c) => `custom:${c.id}` === id))
+          )
+
         set({
           ...importedDoc,
           activeRoomId: rooms[0]?.id ?? null,
+          roomPaletteId: nextPaletteId,
+          customWallColor: nextCustomWall,
+          customFloorColor: nextCustomFloor,
+          customTextures: importedCustomTextures,
+          floorTextureId: importedPalette && validFloorTex(importedPalette.floorTextureId)
+            ? importedPalette.floorTextureId
+            : get().floorTextureId,
+          wallTextureId: importedPalette && validWallTex(importedPalette.wallTextureId)
+            ? importedPalette.wallTextureId
+            : get().wallTextureId,
+          floorTextureRepeat: importedPalette && Number.isFinite(Number(importedPalette.floorTextureRepeat))
+            ? Math.max(1, Math.min(8, Number(importedPalette.floorTextureRepeat)))
+            : get().floorTextureRepeat,
+          wallTextureRepeat: importedPalette && Number.isFinite(Number(importedPalette.wallTextureRepeat))
+            ? Math.max(1, Math.min(6, Number(importedPalette.wallTextureRepeat)))
+            : get().wallTextureRepeat,
           selectedId: null,
           selectedIds: [],
+          selectedOpeningId: null,
           measureMode: false,
           interactionActive: false,
           draggingIds: [],
+          draggingOpeningId: null,
           historyBase: previousDoc,
           historyEntries: [entry],
         })
@@ -1126,19 +2005,27 @@ export const useStore = create(
     }),
     {
       name: 'furniture-designer-project',
+      storage: createProjectIDBStorage(),
       partialize: (state) => ({
         rooms: state.rooms,
         activeRoomId: state.activeRoomId,
         furniture: state.furniture,
+        openings: state.openings,
         measurements: state.measurements,
+        roomPaletteId: state.roomPaletteId,
+        customWallColor: state.customWallColor,
+        customFloorColor: state.customFloorColor,
+        floorTextureId: state.floorTextureId,
+        wallTextureId: state.wallTextureId,
+        floorTextureRepeat: state.floorTextureRepeat,
+        wallTextureRepeat: state.wallTextureRepeat,
+        showDimensions: state.showDimensions,
         historyBase: state.historyBase,
         historyEntries: state.historyEntries,
       }),
       merge: (persisted, current) => {
         if (!persisted || typeof persisted !== 'object') return current
 
-        // Older saved projects only have roomName/roomWidth/... fields; they
-        // become a single room at (0, 0).
         const rooms = normalizeRooms(
           Array.isArray(persisted.rooms) && persisted.rooms.length > 0 ? persisted.rooms : null,
           {
@@ -1152,6 +2039,11 @@ export const useStore = create(
           ? persisted.furniture.map(normalizeItem)
           : current.furniture
         ).map(item => clampItemToRooms(item, rooms))
+        const openings = clampOpeningsToHosts(
+          Array.isArray(persisted.openings) ? persisted.openings : [],
+          rooms,
+          furniture
+        )
         const measurements = clampRulerMeasurementsToRooms(
           normalizeMeasurements(persisted.measurements, furniture),
           rooms
@@ -1160,10 +2052,10 @@ export const useStore = create(
         const savedDoc = {
           rooms,
           furniture,
+          openings,
           measurements,
         }
 
-        // Restore undo history when it is present and consistent.
         let base = savedDoc
         let entries = []
         let finalDoc = savedDoc
@@ -1201,16 +2093,63 @@ export const useStore = create(
           historyEntries: entries,
           interactionActive: false,
           draggingIds: [],
+          draggingOpeningId: null,
           selectedId: null,
           selectedIds: [],
+          selectedOpeningId: null,
           viewMode: current.viewMode,
           renderMode: current.renderMode,
           lightingMode: current.lightingMode,
           shadowsEnabled: current.shadowsEnabled,
+          sunIntensity: current.sunIntensity,
+          ambientIntensity: current.ambientIntensity,
+          sunAzimuth: current.sunAzimuth,
+          sunElevation: current.sunElevation,
+          shadowSoftness: current.shadowSoftness,
+          shadowIntensity: current.shadowIntensity,
           snapToGrid: current.snapToGrid,
           gridSize: current.gridSize,
+          showDimensions: typeof persisted.showDimensions === 'boolean'
+            ? persisted.showDimensions
+            : current.showDimensions,
           walkthroughMode: false,
           eyeHeight: current.eyeHeight,
+          roomPaletteId: ROOM_PALETTES.some((p) => p.id === persisted.roomPaletteId)
+            ? persisted.roomPaletteId
+            : current.roomPaletteId,
+          customWallColor: isValidHexColor(persisted.customWallColor)
+            ? persisted.customWallColor.trim().toLowerCase()
+            : null,
+          customFloorColor: isValidHexColor(persisted.customFloorColor)
+            ? persisted.customFloorColor.trim().toLowerCase()
+            : null,
+          customTextures: Array.isArray(persisted.customTextures)
+            ? persisted.customTextures
+                .filter((t) => t && typeof t.id === 'string' && typeof t.dataUrl === 'string')
+                .slice(0, 100)
+            : [],
+          floorTextureId: typeof persisted.floorTextureId === 'string' && (
+            FLOOR_TEXTURES.some((t) => t.id === persisted.floorTextureId) ||
+            (persisted.floorTextureId.startsWith('custom:') &&
+              Array.isArray(persisted.customTextures) &&
+              persisted.customTextures.some((c) => `custom:${c?.id}` === persisted.floorTextureId))
+          )
+            ? persisted.floorTextureId
+            : 'hardwood',
+          wallTextureId: typeof persisted.wallTextureId === 'string' && (
+            WALL_TEXTURES.some((t) => t.id === persisted.wallTextureId) ||
+            (persisted.wallTextureId.startsWith('custom:') &&
+              Array.isArray(persisted.customTextures) &&
+              persisted.customTextures.some((c) => `custom:${c?.id}` === persisted.wallTextureId))
+          )
+            ? persisted.wallTextureId
+            : 'plaster',
+          floorTextureRepeat: Number.isFinite(Number(persisted.floorTextureRepeat))
+            ? Math.max(1, Math.min(8, Number(persisted.floorTextureRepeat)))
+            : 3,
+          wallTextureRepeat: Number.isFinite(Number(persisted.wallTextureRepeat))
+            ? Math.max(1, Math.min(6, Number(persisted.wallTextureRepeat)))
+            : 2,
           editMode: current.editMode,
           measureMode: current.measureMode,
         }

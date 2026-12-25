@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Badge, Button, Modal } from 'react-bootstrap';
+import {
+  Flag,
+  History,
+  Redo2,
+  RotateCcw,
+  RotateCw,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { useStore } from '../store/useStore';
 import {
   HISTORY_STATUS,
@@ -7,6 +16,7 @@ import {
   getUndoEntry,
   replayHistory,
 } from '../utils/history';
+import { StudioAlert, StudioButton, StudioModal } from './ui/StudioPrimitives';
 
 const formatTime = (timestamp) => {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
@@ -21,21 +31,21 @@ const formatTime = (timestamp) => {
 
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
-const getStatusBadge = (entry, result) => {
+const getStatusInfo = (entry, result) => {
   if (entry.status === HISTORY_STATUS.UNDONE) {
-    return { text: 'Undone', className: 'history-status history-status-undone' };
+    return { text: 'Undone', className: 'text-slate-500' };
   }
   if (entry.status === HISTORY_STATUS.REVERTED) {
-    return { text: 'Reverted', className: 'history-status history-status-reverted' };
+    return { text: 'Reverted', className: 'text-amber-700' };
   }
   if (result && !result.effective) {
     return {
       text: 'No effect',
-      className: 'history-status history-status-skipped',
+      className: 'text-slate-400',
       title: result.reasonLabel || 'This edit no longer changes the project.',
     };
   }
-  return { text: 'Active', className: 'history-status history-status-active' };
+  return { text: 'Active', className: 'text-emerald-700' };
 };
 
 function HistoryPanel({ show, onHide }) {
@@ -56,9 +66,9 @@ function HistoryPanel({ show, onHide }) {
 
   const undoEntry = getUndoEntry(historyEntries, results);
   const redoEntry = getRedoEntry(historyEntries);
-  const appliedCount = historyEntries.filter(e => e.status === HISTORY_STATUS.APPLIED).length;
-  const revertedCount = historyEntries.filter(e => e.status === HISTORY_STATUS.REVERTED).length;
-  const undoneCount = historyEntries.filter(e => e.status === HISTORY_STATUS.UNDONE).length;
+  const appliedCount = historyEntries.filter((e) => e.status === HISTORY_STATUS.APPLIED).length;
+  const revertedCount = historyEntries.filter((e) => e.status === HISTORY_STATUS.REVERTED).length;
+  const undoneCount = historyEntries.filter((e) => e.status === HISTORY_STATUS.UNDONE).length;
 
   const busyNotice = () => {
     setNotice({ variant: 'warning', text: 'Finish dragging before changing the history.' });
@@ -71,285 +81,212 @@ function HistoryPanel({ show, onHide }) {
 
   const handleRevert = (entry) => {
     const res = revertHistoryEntry(entry.id);
-    if (!res.ok) {
-      busyNotice();
-      return;
-    }
+    if (!res.ok) return busyNotice();
     if (!res.changed) {
       setNotice({
         variant: 'info',
-        text: `“${entry.label}” was reverted, but the project looks the same — a later edit changes the same thing.`,
+        text: `“${entry.label}” was reverted, but a later edit overrides it.`,
       });
     } else if (res.laterSkipped > 0) {
-      setNotice({
-        variant: 'info',
-        text: `Reverted only “${entry.label}”.${skippedSuffix(res.laterSkipped)}`,
-      });
+      setNotice({ variant: 'info', text: `Reverted “${entry.label}”.${skippedSuffix(res.laterSkipped)}` });
     } else {
-      setNotice({
-        variant: 'success',
-        text: `Reverted only “${entry.label}”. All other edits are still in place.`,
-      });
+      setNotice({ variant: 'success', text: `Reverted “${entry.label}”. All other edits remain intact.` });
     }
   };
 
   const handleRestore = (entry) => {
     const res = restoreHistoryEntry(entry.id);
-    if (!res.ok) {
-      busyNotice();
-      return;
-    }
+    if (!res.ok) return busyNotice();
     if (!res.changed) {
-      setNotice({
-        variant: 'info',
-        text: `“${entry.label}” was restored, but the project looks the same — a later edit already sets the same value.`,
-      });
+      setNotice({ variant: 'info', text: `“${entry.label}” was restored, but a later edit already sets the same value.` });
     } else if (res.laterSkipped > 0) {
-      setNotice({
-        variant: 'info',
-        text: `Restored “${entry.label}”.${skippedSuffix(res.laterSkipped)}`,
-      });
+      setNotice({ variant: 'info', text: `Restored “${entry.label}”.${skippedSuffix(res.laterSkipped)}` });
     } else {
-      setNotice({
-        variant: 'success',
-        text: `Restored “${entry.label}”.`,
-      });
+      setNotice({ variant: 'success', text: `Restored “${entry.label}”.` });
     }
   };
 
   const handleDelete = (entry) => {
     const res = deleteHistoryEntry(entry.id);
-    if (!res.ok) {
-      busyNotice();
-      return;
-    }
+    if (!res.ok) return busyNotice();
     if (res.removedOnly) {
       setNotice({
         variant: 'info',
         text: res.status === HISTORY_STATUS.UNDONE
-          ? `Discarded the undone edit “${entry.label}”. The project did not change.`
-          : `Removed the reverted edit “${entry.label}” from the list. The project did not change.`,
+          ? `Discarded undone edit “${entry.label}”.`
+          : `Removed reverted edit “${entry.label}”.`,
       });
     } else if (!res.changed) {
-      setNotice({
-        variant: 'info',
-        text: `Removed “${entry.label}” and reverted its effect, but the project looks the same — a later edit overrides it.`,
-      });
+      setNotice({ variant: 'info', text: `Removed “${entry.label}”, though a later edit overrides it.` });
     } else if (res.laterSkipped > 0) {
-      setNotice({
-        variant: 'info',
-        text: `Removed “${entry.label}” and reverted only that edit.${skippedSuffix(res.laterSkipped)}`,
-      });
+      setNotice({ variant: 'info', text: `Removed “${entry.label}”.${skippedSuffix(res.laterSkipped)}` });
     } else {
-      setNotice({
-        variant: 'success',
-        text: `Removed “${entry.label}” from history and reverted only that edit.`,
-      });
+      setNotice({ variant: 'success', text: `Removed and reverted “${entry.label}”.` });
     }
   };
 
   const handleClearHistory = () => {
     const res = clearHistory();
-    if (!res.ok) {
-      busyNotice();
-      return;
-    }
-    setNotice({
-      variant: 'info',
-      text: 'History cleared. The current project was kept and is now the starting point.',
-    });
+    if (!res.ok) return busyNotice();
+    setNotice({ variant: 'info', text: 'History cleared. Your current layout is now the starting point.' });
   };
 
-  const rows = historyEntries
-    .map((entry, index) => ({ entry, index }))
-    .reverse();
+  const rows = historyEntries.map((entry, index) => ({ entry, index })).reverse();
 
   return (
-    <Modal
+    <StudioModal
       show={show}
       onHide={onHide}
-      centered
       size="lg"
-      scrollable
-      className="history-modal"
-    >
-      <Modal.Header closeButton>
-        <Modal.Title className="d-flex align-items-center gap-2">
-          <span>🕘 Edit History</span>
+      title={
+        <>
+          <History className="h-4 w-4 text-slate-500" />
+          <span>Edit History</span>
           {historyEntries.length > 0 && (
-            <Badge bg="secondary" className="fs-6">
+            <span className="font-mono text-xs font-normal text-slate-400 tabular-nums">
               {historyEntries.length}
-            </Badge>
+            </span>
           )}
-        </Modal.Title>
-      </Modal.Header>
-
-      <Modal.Body>
-        <p className="small text-muted mb-3">
-          <strong>Undo / Redo</strong> steps through edits in order (newest on top).{' '}
-          <strong>Revert</strong> undoes just one edit and keeps every other edit in place;{' '}
-          <strong>×</strong> removes an entry from the history.
-        </p>
-
+        </>
+      }
+      subtitle="Undo/Redo steps in order. Revert removes only a single edit while keeping everything else."
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] text-slate-500 tabular-nums">
+            {historyEntries.length > 0
+              ? `${appliedCount} active · ${revertedCount} reverted · ${undoneCount} undone`
+              : 'Nothing to undo yet'}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <StudioButton
+              onClick={() => { setNotice(null); undo(); }}
+              disabled={!undoEntry || interactionActive}
+              title={undoEntry ? `Undo: ${undoEntry.label} (Ctrl+Z)` : 'Nothing to undo'}
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              <span>Undo</span>
+            </StudioButton>
+            <StudioButton
+              onClick={() => { setNotice(null); redo(); }}
+              disabled={!redoEntry || interactionActive}
+              title={redoEntry ? `Redo: ${redoEntry.label} (Ctrl+Y)` : 'Nothing to redo'}
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+              <span>Redo</span>
+            </StudioButton>
+            <StudioButton
+              variant="outline-danger"
+              onClick={handleClearHistory}
+              disabled={historyEntries.length === 0 || interactionActive}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>Clear</span>
+            </StudioButton>
+            <StudioButton variant="primary" onClick={onHide}>
+              Close
+            </StudioButton>
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-3">
         {notice && (
-          <Alert
-            variant={notice.variant}
-            className="py-2 small history-notice"
-            dismissible
-            onClose={() => setNotice(null)}
-          >
+          <StudioAlert variant={notice.variant} onClose={() => setNotice(null)}>
             {notice.text}
-          </Alert>
+          </StudioAlert>
         )}
 
         {historyEntries.length === 0 ? (
-          <div className="text-center text-muted py-4">
-            <p className="mb-1">No edits yet</p>
-            <small>
-              Add, move, resize or style furniture, measure distances or resize the
-              room — every edit will appear here.
-            </small>
+          <div className="rounded-lg border border-dashed border-slate-200 px-4 py-10 text-center">
+            <p className="text-xs font-medium text-slate-600">No edits yet</p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              Add, move, resize, or restyle items — every change is tracked here.
+            </p>
           </div>
         ) : (
-          <div className="history-list">
+          <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
             {rows.map(({ entry, index }) => {
               const result = results[entry.id];
-              const badge = getStatusBadge(entry, result);
+              const status = getStatusInfo(entry, result);
               const time = formatTime(entry.timestamp);
               const isApplied = entry.status === HISTORY_STATUS.APPLIED;
               const isReverted = entry.status === HISTORY_STATUS.REVERTED;
               const isUndone = entry.status === HISTORY_STATUS.UNDONE;
-              const rowClass = [
-                'history-row',
-                isUndone ? 'is-undone' : '',
-                isReverted ? 'is-reverted' : '',
-                isApplied && result && !result.effective ? 'is-skipped' : '',
-              ].filter(Boolean).join(' ');
-              const deleteTitle = isApplied
-                ? 'Revert this edit and remove it from history'
-                : isUndone
-                  ? 'Discard this undone edit (it cannot be redone anymore)'
-                  : 'Remove this reverted entry from history (the project stays the same)';
 
               return (
                 <div
                   key={entry.id}
-                  className={rowClass}
                   data-history-id={entry.id}
                   data-history-action={entry.action}
+                  className={`flex items-center justify-between gap-3 px-3 py-2.5 ${
+                    isUndone || isReverted ? 'bg-slate-50/70 opacity-75' : ''
+                  }`}
                 >
-                  <span className="history-icon" aria-hidden="true">
-                    {entry.icon}
-                  </span>
-
-                  <div className="history-main">
-                    <div className="history-label">{entry.label}</div>
-                    <div className="history-meta">
-                      <span>#{index + 1}</span>
-                      {time && <span>{time}</span>}
-                      <span
-                        className={badge.className}
-                        title={badge.title || (result && result.reasonLabel) || undefined}
-                      >
-                        {badge.text}
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className={`truncate text-xs font-medium ${isReverted || isUndone ? 'line-through text-slate-500' : 'text-slate-900'}`}>
+                      {entry.label}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 tabular-nums">
+                      <span className="font-mono">#{index + 1}</span>
+                      {time && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{time}</span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className={`font-medium ${status.className}`} title={status.title}>
+                        {status.text}
                       </span>
-                      {isUndone && (
-                        <span className="history-hint">Use Redo to apply it again</span>
-                      )}
-                      {isReverted && (
-                        <span className="history-hint">Excluded from the project</span>
-                      )}
+                      {isUndone && <span>· Use Redo to reapply</span>}
                     </div>
                   </div>
 
-                  <div className="history-actions">
+                  <div className="flex shrink-0 items-center gap-1">
                     {isApplied && (
-                      <Button
-                        variant="outline-secondary"
-                        size="sm"
+                      <StudioButton
+                        size="xs"
                         onClick={() => handleRevert(entry)}
                         disabled={interactionActive}
-                        title="Undo only this edit; all other edits stay in place"
+                        title="Revert only this edit"
                       >
-                        ↩ Revert
-                      </Button>
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Revert</span>
+                      </StudioButton>
                     )}
                     {isReverted && (
-                      <Button
-                        variant="outline-success"
-                        size="sm"
+                      <StudioButton
+                        size="xs"
                         onClick={() => handleRestore(entry)}
                         disabled={interactionActive}
-                        title="Apply this edit again on top of the current history"
+                        title="Restore this edit"
                       >
-                        ↪ Restore
-                      </Button>
+                        <RotateCw className="h-3 w-3" />
+                        <span>Restore</span>
+                      </StudioButton>
                     )}
-                    <Button
-                      variant="outline-danger"
-                      size="sm"
+                    <button
+                      type="button"
                       onClick={() => handleDelete(entry)}
                       disabled={interactionActive}
-                      title={deleteTitle}
                       aria-label={`Remove “${entry.label}” from history`}
+                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-40"
                     >
-                      ×
-                    </Button>
+                      <X className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
               );
             })}
 
-            <div className="history-base-row">
-              <span aria-hidden="true">⚑</span>
-              <span>
-                Starting point — project state before the oldest edit in this list
-              </span>
+            <div className="flex items-center gap-2 bg-slate-50/80 px-3 py-2 text-[11px] text-slate-500">
+              <Flag className="h-3.5 w-3.5 text-slate-400" />
+              <span>Starting point before the oldest edit in this list</span>
             </div>
           </div>
         )}
-      </Modal.Body>
-
-      <Modal.Footer className="justify-content-between flex-wrap gap-2">
-        <span className="small text-muted">
-          {historyEntries.length > 0
-            ? `${appliedCount} active · ${revertedCount} reverted · ${undoneCount} undone`
-            : 'Nothing to undo yet'}
-        </span>
-        <span className="d-flex flex-wrap gap-2">
-          <Button
-            variant="outline-secondary"
-            size="sm"
-            onClick={() => { setNotice(null); undo(); }}
-            disabled={!undoEntry || interactionActive}
-            title={undoEntry ? `Undo: ${undoEntry.label} (Ctrl+Z)` : 'Nothing to undo (Ctrl+Z)'}
-          >
-            ↶ Undo
-          </Button>
-          <Button
-            variant="outline-secondary"
-            size="sm"
-            onClick={() => { setNotice(null); redo(); }}
-            disabled={!redoEntry || interactionActive}
-            title={redoEntry ? `Redo: ${redoEntry.label} (Ctrl+Y)` : 'Nothing to redo (Ctrl+Y)'}
-          >
-            ↷ Redo
-          </Button>
-          <Button
-            variant="outline-danger"
-            size="sm"
-            onClick={handleClearHistory}
-            disabled={historyEntries.length === 0 || interactionActive}
-            title="Forget all undo/redo history. The project stays exactly as it is."
-          >
-            🧹 Clear History
-          </Button>
-          <Button variant="secondary" size="sm" onClick={onHide}>
-            Close
-          </Button>
-        </span>
-      </Modal.Footer>
-    </Modal>
+      </div>
+    </StudioModal>
   );
 }
 

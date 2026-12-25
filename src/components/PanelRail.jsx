@@ -1,20 +1,33 @@
+import { ChevronsLeft, ChevronsRight } from 'lucide-react';
+
 // Narrow vertical strip shown in place of a hidden side panel.
-// Clicking it brings the panel back.
 function PanelRail({ side, icon, label, onExpand }) {
+  const isLeft = side === 'left';
   return (
-    <div className={`panel-rail panel-rail-${side}`}>
+    <div
+      className={`flex w-9 shrink-0 flex-col items-center bg-white ${
+        isLeft ? 'border-r border-slate-200' : 'border-l border-slate-200'
+      }`}
+    >
       <button
         type="button"
-        className="panel-rail-button"
         onClick={onExpand}
         title={`Show ${label.toLowerCase()}`}
         aria-label={`Show ${label.toLowerCase()}`}
+        className="flex h-full w-full flex-col items-center justify-start gap-3 py-3 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
       >
-        <span className="panel-rail-chevron" aria-hidden="true">
-          {side === 'left' ? '»' : '«'}
+        <span aria-hidden="true">
+          {isLeft ? <ChevronsRight className="h-4 w-4" /> : <ChevronsLeft className="h-4 w-4" />}
         </span>
-        <span className="panel-rail-icon" aria-hidden="true">{icon}</span>
-        <span className="panel-rail-label">{label}</span>
+        <span aria-hidden="true" className="text-slate-600">
+          {icon}
+        </span>
+        <span
+          className="text-[11px] font-medium tracking-wide text-slate-500"
+          style={{ writingMode: 'vertical-rl', transform: isLeft ? 'rotate(180deg)' : undefined }}
+        >
+          {label}
+        </span>
       </button>
     </div>
   );

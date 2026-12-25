@@ -1,14 +1,242 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Edges } from '@react-three/drei';
+import { Edges, Html, Line } from '@react-three/drei';
 import { useStore } from '../store/useStore';
 import { rotationToRadians } from '../utils/rotation';
-import { getItemMaterialName, getMaterialBumpMap, getMaterialBumpScale, getMaterialMap } from '../utils/textures';
+import {
+  getCustomTexture,
+  getItemMaterialName,
+  getMaterialBumpMap,
+  getMaterialBumpScale,
+  getMaterialMap,
+  getSurfaceTexturePair,
+} from '../utils/textures';
+import {
+  computeWallCutPieces,
+  isPartitionItem,
+  resolveOpeningTransform,
+} from '../utils/architecture';
+import { FLOOR_TEXTURES, WALL_TEXTURES } from '../utils/primitives';
+import { resolveRoomSurface } from '../utils/palettes';
+import { createArchSpandrelsGeometry, createCutBoxGeometry } from '../utils/wallGeometry';
+
+function SolidPartitionMesh({
+  item,
+  isRealistic,
+  isColliding,
+  hovered,
+  isSelected,
+  mainMaterial,
+  onPointerDown,
+}) {
+  const {
+    rooms,
+    activeRoomId,
+    openings,
+    lightingMode,
+    roomPaletteId,
+    customWallColor,
+    customFloorColor,
+    floorTextureId,
+    wallTextureId,
+    floorTextureRepeat,
+    wallTextureRepeat,
+    customTextures,
+  } = useStore();
+
+  const builtInFloorIds = useMemo(() => new Set(FLOOR_TEXTURES.map((t) => t.id)), []);
+  const builtInWallIds = useMemo(() => new Set(WALL_TEXTURES.map((t) => t.id)), []);
+
+  const cx = item.x + item.width / 2;
+  const cy = item.y + item.depth / 2;
+  const hostRoom = useMemo(() => {
+    const inside = rooms.find(
+      (r) => cx >= r.x && cx <= r.x + r.width && cy >= r.y && cy <= r.y + r.depth
+    );
+    return inside || rooms.find((r) => r.id === activeRoomId) || rooms[0];
+  }, [rooms, activeRoomId, cx, cy]);
+
+  const matchWall = item.matchRoomWall !== false;
+  const surface = useMemo(
+    () => resolveRoomSurface(
+      hostRoom,
+      {
+        roomPaletteId,
+        customWallColor,
+        customFloorColor,
+        floorTextureId,
+        wallTextureId,
+        floorTextureRepeat,
+        wallTextureRepeat,
+      },
+      lightingMode,
+      customTextures,
+      builtInFloorIds,
+      builtInWallIds
+    ),
+    [
+      hostRoom,
+      roomPaletteId,
+      customWallColor,
+      customFloorColor,
+      floorTextureId,
+      wallTextureId,
+      floorTextureRepeat,
+      wallTextureRepeat,
+      lightingMode,
+      customTextures,
+      builtInFloorIds,
+      builtInWallIds,
+    ]
+  );
+
+  const localOpenings = useMemo(() => {
+    const list = [];
+    for (const op of openings) {
+      if (op.hostType !== 'partition' || op.partitionId !== item.id) continue;
+      const tr = resolveOpeningTransform(op, rooms, [item]);
+      if (!tr) continue;
+      const localStart = Math.max(0, tr.offset - tr.width / 2);
+      const localEnd = Math.min(item.width, tr.offset + tr.width / 2);
+      list.push({
+        opening: op,
+        localStart,
+        localEnd,
+        sillHeight: tr.sillHeight,
+        topHeight: tr.sillHeight + tr.height,
+        archTop: Boolean(op.archTop),
+      });
+    }
+    return list;
+  }, [openings, rooms, item]);
+
+  const pieces = useMemo(
+    () => computeWallCutPieces(item.width, item.height, localOpenings),
+    [item.width, item.height, localOpenings]
+  );
+
+  const boxGeometries = useMemo(
+    () => pieces.map((p) => ({
+      piece: p,
+      geom: createCutBoxGeometry(p, item.width, item.height, item.depth),
+    })),
+    [pieces, item.width, item.height, item.depth]
+  );
+
+  const spandrels = useMemo(() => {
+    const list = [];
+    for (const lo of localOpenings) {
+      const w = lo.localEnd - lo.localStart;
+      const archR = w / 2;
+      if (!lo.archTop || lo.topHeight > item.height || lo.topHeight - lo.sillHeight <= archR + 8) continue;
+      const archBaseY = lo.topHeight - archR;
+      const geom = createArchSpandrelsGeometry(
+        w,
+        archR,
+        item.depth,
+        item.width,
+        item.height,
+        lo.localStart,
+        archBaseY
+      );
+      list.push({
+        key: `spandrel-${lo.opening.id}`,
+        pos: [lo.localStart + w / 2 - item.width / 2, archBaseY, 0],
+        geom,
+      });
+    }
+    return list;
+  }, [localOpenings, item.width, item.height, item.depth]);
+
+  useEffect(() => () => {
+    boxGeometries.forEach((b) => b.geom.dispose());
+  }, [boxGeometries]);
+
+  useEffect(() => () => {
+    spandrels.forEach((s) => s.geom.dispose());
+  }, [spandrels]);
+
+  // Material when matching room walls vs custom color/texture override
+  const customWallEntry = matchWall && surface.wallTextureId?.startsWith('custom:')
+    ? customTextures.find((t) => `custom:${t.id}` === surface.wallTextureId) || null
+    : null;
+  const customWallMap = customWallEntry
+    ? getCustomTexture(customWallEntry.dataUrl, surface.wallTextureRepeat, surface.wallTextureRepeat)
+    : null;
+  const wallRepeatY = Math.max(1, Math.round(surface.wallTextureRepeat * 0.6 * 2) / 2);
+  const wallSurface = matchWall && !customWallMap
+    ? getSurfaceTexturePair(surface.wallTextureId, 'wall', surface.wallTextureRepeat, wallRepeatY)
+    : null;
+
+  const partMaterial = matchWall ? (
+    <meshStandardMaterial
+      key={`part-wall-${surface.wallTextureId}-${surface.wallColor}-${isRealistic ? 'r' : 's'}`}
+      color={isColliding ? '#e0455a' : hovered ? '#ffcc00' : (customWallMap ? '#ffffff' : surface.wallColor)}
+      map={(customWallMap || wallSurface?.map) || undefined}
+      bumpMap={!customWallMap && isRealistic ? (wallSurface?.bumpMap || undefined) : undefined}
+      bumpScale={!customWallMap && isRealistic ? (wallSurface?.bumpScale || 0) : 0}
+      emissive={isColliding ? '#7a1220' : '#000000'}
+      emissiveIntensity={isColliding ? 0.6 : 0}
+      roughness={customWallMap ? 0.78 : (isRealistic ? (wallSurface?.roughness ?? 0.88) : 0.94)}
+      metalness={0}
+      transparent={isSelected}
+      opacity={isSelected ? 0.9 : 1}
+    />
+  ) : mainMaterial;
+
+  const capTopPieces = useMemo(
+    () => (item.type === 'half-wall'
+      ? pieces.filter((p) => Math.abs(p.y1 - item.height) < 0.5)
+      : []),
+    [item.type, item.height, pieces]
+  );
+
+  return (
+    <group>
+      {boxGeometries.map(({ piece, geom }, idx) => (
+        <group key={`p-${idx}`} position={[piece.cx, piece.cy, 0]}>
+          <mesh geometry={geom} onPointerDown={onPointerDown} castShadow receiveShadow>
+            {partMaterial}
+          </mesh>
+          {!isRealistic && (
+            <Edges geometry={geom} />
+          )}
+        </group>
+      ))}
+
+      {spandrels.map((s) => (
+        <mesh
+          key={s.key}
+          geometry={s.geom}
+          position={s.pos}
+          onPointerDown={onPointerDown}
+          castShadow
+          receiveShadow
+        >
+          {partMaterial}
+        </mesh>
+      ))}
+
+      {capTopPieces.map((p, i) => (
+        <mesh
+          key={`cap-${i}`}
+          position={[p.cx, item.height + 1.5, 0]}
+          onPointerDown={onPointerDown}
+          castShadow
+          receiveShadow
+        >
+          <boxGeometry args={[p.w + 2, 3, item.depth + 3]} />
+          <meshStandardMaterial color={surface.baseboardColor || '#e2ddd3'} roughness={0.62} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
 
 function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
   const groupRef = useRef();
   const [hovered, setHovered] = useState(false);
-  const { renderMode, editMode, toggleSelectFurniture, lightingMode } = useStore();
+  const { renderMode, editMode, toggleSelectFurniture, lightingMode, customTextures, showDimensions, walkthroughMode } = useStore();
   const { gl } = useThree();
 
   useFrame((state) => {
@@ -55,14 +283,27 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
   };
 
   const isRealistic = renderMode === 'realistic';
-  const materialName = getItemMaterialName(item);
-  const patternMap = isRealistic ? getMaterialMap(materialName) : null;
-  const bumpMap = isRealistic ? getMaterialBumpMap(materialName) : null;
-  const bumpScale = isRealistic ? getMaterialBumpScale(materialName) : 0;
+  const customTexEntry = item.customTextureId
+    ? customTextures.find((t) => t.id === item.customTextureId) || null
+    : null;
+  const repeat = item.textureRepeat || 2;
+  const customMap = customTexEntry ? getCustomTexture(customTexEntry.dataUrl, repeat, repeat) : null;
+  const materialName = customTexEntry ? null : getItemMaterialName(item);
+  const patternMap = customMap || (isRealistic ? getMaterialMap(materialName) : null);
+  const bumpMap = customMap ? null : (isRealistic ? getMaterialBumpMap(materialName) : null);
+  const bumpScale = customMap ? 0 : (isRealistic ? getMaterialBumpScale(materialName) : 0);
+  const baseColor = isColliding
+    ? '#e0455a'
+    : hovered
+      ? '#ffcc00'
+      : customMap
+        ? '#ffffff'
+        : item.color;
 
   const mainMaterial = (
     <meshStandardMaterial
-      color={isColliding ? '#e0455a' : hovered ? '#ffcc00' : item.color}
+      key={`mat-${customTexEntry?.id || materialName || 'solid'}-${isRealistic ? 'r' : 's'}`}
+      color={baseColor}
       map={patternMap || undefined}
       bumpMap={bumpMap || undefined}
       bumpScale={bumpScale}
@@ -487,6 +728,83 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
     );
   };
 
+  const renderGlassPartition = (realistic) => {
+    const frameT = 3.5;
+    const cols = Math.max(2, Math.round(item.width / 55));
+    const innerH = Math.max(20, item.height - frameT * 2);
+    const frameColor = isColliding ? '#e0455a' : hovered ? '#ffcc00' : (item.color || '#2b3036');
+    const frameMat = (
+      <meshStandardMaterial
+        color={frameColor}
+        roughness={realistic ? 0.35 : 0.78}
+        metalness={realistic ? 0.6 : 0.15}
+      />
+    );
+    const glassMat = (
+      <meshStandardMaterial
+        color="#d4e8f5"
+        roughness={0.08}
+        metalness={0.14}
+        transparent
+        opacity={realistic ? 0.28 : 0.38}
+        depthWrite={false}
+      />
+    );
+    const edges = !realistic;
+    return (
+      <group>
+        {renderBox('gp-bot', [0, frameT / 2, 0], [item.width, frameT, item.depth], frameMat, edges)}
+        {renderBox('gp-top', [0, item.height - frameT / 2, 0], [item.width, frameT, item.depth], frameMat, edges)}
+        {renderBox('gp-left', [-item.width / 2 + frameT / 2, item.height / 2, 0], [frameT, item.height, item.depth], frameMat, edges)}
+        {renderBox('gp-right', [item.width / 2 - frameT / 2, item.height / 2, 0], [frameT, item.height, item.depth], frameMat, edges)}
+        {renderBox('gp-transom', [0, item.height * 0.42, 0], [item.width - frameT * 2, 2.5, item.depth * 0.78], frameMat, edges)}
+        {Array.from({ length: cols - 1 }).map((_, idx) => {
+          const mx = -item.width / 2 + ((idx + 1) * item.width) / cols;
+          return renderBox(`gp-mull-${idx}`, [mx, item.height / 2, 0], [2.4, innerH, item.depth * 0.78], frameMat, edges);
+        })}
+        <mesh position={[0, item.height / 2, 0]} onPointerDown={handlePointerDown}>
+          <boxGeometry args={[Math.max(8, item.width - frameT * 2), innerH, 1.4]} />
+          {glassMat}
+        </mesh>
+      </group>
+    );
+  };
+
+  const renderSlatPartition = (realistic) => {
+    const railH = 4;
+    const count = Math.max(4, Math.floor(item.width / 12));
+    const slatW = Math.min(5, Math.max(2.6, (item.width / count) * 0.42));
+    const slatD = Math.max(4, item.depth * 0.78);
+    const slatH = Math.max(10, item.height - railH * 2);
+    const edges = !realistic;
+    return (
+      <group>
+        {renderBox('slat-bot', [0, railH / 2, 0], [item.width, railH, item.depth], mainMaterial, edges)}
+        {renderBox('slat-top', [0, item.height - railH / 2, 0], [item.width, railH, item.depth], mainMaterial, edges)}
+        {Array.from({ length: count }).map((_, idx) => {
+          const sx = -item.width / 2 + ((idx + 0.5) * item.width) / count;
+          return renderBox(`slat-${idx}`, [sx, item.height / 2, 0], [slatW, slatH, slatD], mainMaterial, edges);
+        })}
+      </group>
+    );
+  };
+
+  const renderPartition = (realistic) => {
+    if (item.type === 'glass-partition') return renderGlassPartition(realistic);
+    if (item.type === 'slat-partition') return renderSlatPartition(realistic);
+    return (
+      <SolidPartitionMesh
+        item={item}
+        isRealistic={realistic}
+        isColliding={isColliding}
+        hovered={hovered}
+        isSelected={isSelected}
+        mainMaterial={mainMaterial}
+        onPointerDown={handlePointerDown}
+      />
+    );
+  };
+
   // Render primitive shapes. The parent group sits on the floor (y = 0),
   // so every shape is lifted by half of its height.
   const renderPrimitive = () => {
@@ -877,6 +1195,11 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
         return renderFloorLamp(false);
       case 'plant':
         return renderPlant(false);
+      case 'partition':
+      case 'half-wall':
+      case 'glass-partition':
+      case 'slat-partition':
+        return renderPartition(false);
 
       default:
         return (
@@ -1105,6 +1428,11 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
         return renderFloorLamp(true);
       case 'plant':
         return renderPlant(true);
+      case 'partition':
+      case 'half-wall':
+      case 'glass-partition':
+      case 'slat-partition':
+        return renderPartition(true);
 
       case 'nightstand':
       default: {
@@ -1118,10 +1446,12 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
     }
   };
 
+  const isPartition = isPartitionItem(item);
+
   return (
     <group
       position={[item.x + item.width / 2, 0, item.y + item.depth / 2]}
-      rotation={[rotationRad.x, rotationRad.y, rotationRad.z]}
+      rotation={[rotationRad.x, isPartition ? -rotationRad.y : rotationRad.y, rotationRad.z]}
       onClick={handleClick}
       onPointerOver={handlePointerOver}
       onPointerOut={handlePointerOut}
@@ -1148,11 +1478,61 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
 
       {/* Selection highlight */}
       {isSelected && !isColliding && (
-        <mesh position={[0, item.height / 2, 0]}>
+        <mesh position={[0, item.height / 2, 0]} userData={{ excludeFromExport: true }}>
           <boxGeometry args={[item.width + 5, item.height + 5, item.depth + 5]} />
           <meshBasicMaterial color="#0d6efd" wireframe transparent opacity={0.3} />
         </mesh>
       )}
+
+      {/* Real-time W / D / H dimension measurement callouts */}
+      {isSelected && showDimensions && !walkthroughMode && (() => {
+        const halfW = item.width / 2;
+        const halfD = item.depth / 2;
+        const h = item.height;
+        const offset = Math.max(14, Math.min(26, Math.max(item.width, item.depth) * 0.14));
+        const tick = 5;
+        const lineColor = lightingMode === 'evening' ? '#7ab3ff' : '#0d6efd';
+        const extColor = lightingMode === 'evening' ? '#6b94cc' : '#6c9be6';
+        const fmt = (val) => `${Math.round(val)} cm`;
+        const wZ = halfD + offset;
+        const dX = halfW + offset;
+        const hX = halfW + offset * 0.72;
+        const hZ = -halfD - offset * 0.72;
+
+        return (
+          <group name="furniture-dimensions" userData={{ excludeFromExport: true }}>
+            {/* Width line (front bottom edge) */}
+            <Line points={[[-halfW, 2, wZ], [halfW, 2, wZ]]} color={lineColor} lineWidth={1.6} />
+            <Line points={[[-halfW, 2, halfD], [-halfW, 2, wZ + tick]]} color={extColor} lineWidth={1} />
+            <Line points={[[halfW, 2, halfD], [halfW, 2, wZ + tick]]} color={extColor} lineWidth={1} />
+            <Line points={[[-halfW, 2, wZ - tick], [-halfW, 2, wZ + tick]]} color={lineColor} lineWidth={1.6} />
+            <Line points={[[halfW, 2, wZ - tick], [halfW, 2, wZ + tick]]} color={lineColor} lineWidth={1.6} />
+            <Html position={[0, 4, wZ]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+              <span className="dim-badge-3d">W {fmt(item.width)}</span>
+            </Html>
+
+            {/* Depth line (right bottom edge) */}
+            <Line points={[[dX, 2, -halfD], [dX, 2, halfD]]} color={lineColor} lineWidth={1.6} />
+            <Line points={[[halfW, 2, -halfD], [dX + tick, 2, -halfD]]} color={extColor} lineWidth={1} />
+            <Line points={[[halfW, 2, halfD], [dX + tick, 2, halfD]]} color={extColor} lineWidth={1} />
+            <Line points={[[dX - tick, 2, -halfD], [dX + tick, 2, -halfD]]} color={lineColor} lineWidth={1.6} />
+            <Line points={[[dX - tick, 2, halfD], [dX + tick, 2, halfD]]} color={lineColor} lineWidth={1.6} />
+            <Html position={[dX, 4, 0]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+              <span className="dim-badge-3d">D {fmt(item.depth)}</span>
+            </Html>
+
+            {/* Height line (back-right vertical edge) */}
+            <Line points={[[hX, 0, hZ], [hX, h, hZ]]} color={lineColor} lineWidth={1.6} />
+            <Line points={[[halfW, 0, -halfD], [hX + tick * 0.7, 0, hZ - tick * 0.7]]} color={extColor} lineWidth={1} />
+            <Line points={[[halfW, h, -halfD], [hX + tick * 0.7, h, hZ - tick * 0.7]]} color={extColor} lineWidth={1} />
+            <Line points={[[hX - tick, 0, hZ], [hX + tick, 0, hZ]]} color={lineColor} lineWidth={1.6} />
+            <Line points={[[hX - tick, h, hZ], [hX + tick, h, hZ]]} color={lineColor} lineWidth={1.6} />
+            <Html position={[hX, h / 2, hZ]} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
+              <span className="dim-badge-3d is-height">H {fmt(item.height)}</span>
+            </Html>
+          </group>
+        );
+      })()}
     </group>
   );
 }

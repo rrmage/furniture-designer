@@ -11,6 +11,16 @@ import {
 } from '../utils/measure';
 import { findDragCollisions } from '../utils/collisions';
 import { getRoomsBounds } from '../utils/rooms';
+import { FLOOR_TEXTURES, WALL_TEXTURES } from '../utils/primitives';
+import { getColorLuminance, mixHexColors, resolveRoomSurface } from '../utils/palettes';
+import { getSurfaceTextureDataUrl } from '../utils/texturePainters';
+import {
+  buildRoomWallSegments,
+  findNearestWallAnchor,
+  isPartitionItem,
+  isSolidCuttablePartition,
+  resolveOpeningTransform,
+} from '../utils/architecture';
 
 const getContrastColor = (hex) => {
   if (typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex)) return '#ffffff';
@@ -143,16 +153,91 @@ function MeasurementGraphic({ result, bounds }) {
 
 function Room2D() {
   const {
-    rooms, activeRoomId, setActiveRoom, furniture,
-    selectFurniture, toggleSelectFurniture, clearSelection,
-    selectedId, selectedIds, moveFurniture, addFurniture,
+    rooms, activeRoomId, setActiveRoom, furniture, openings,
+    selectFurniture, toggleSelectFurniture, selectOpening, clearSelection,
+    selectedId, selectedIds, selectedOpeningId, moveFurniture, addFurniture,
+    addOpening, addOpeningToActiveRoom, beginOpeningMove, endOpeningMove,
     measureMode, measurements, addMeasurement, beginMove, endMove,
     draggingIds, lightingMode, shadowsEnabled, snapToGrid, gridSize,
+    sunIntensity, sunAzimuth, sunElevation, shadowSoftness, shadowIntensity,
+    roomPaletteId, customWallColor, customFloorColor,
+    floorTextureId, wallTextureId, floorTextureRepeat, wallTextureRepeat,
+    customTextures, showDimensions,
   } = useStore();
   const isEvening = lightingMode === 'evening';
+  const azRad = (sunAzimuth * Math.PI) / 180;
+  const elRad = (sunElevation * Math.PI) / 180;
+  const shadowLen = Math.max(1.5, Math.min(14, Math.cos(elRad) * 11));
+  const shadowDx = (-Math.sin(azRad) * shadowLen).toFixed(2);
+  const shadowDy = (-Math.cos(azRad) * shadowLen).toFixed(2);
+  const shadowBlur = (0.5 + shadowSoftness * 0.9).toFixed(2);
+  const shadowAlphaDay = Math.min(0.7, (0.12 + 0.16 * sunIntensity) * shadowIntensity).toFixed(2);
+  const shadowAlphaEvening = Math.min(0.8, (0.2 + 0.24 * sunIntensity) * shadowIntensity).toFixed(2);
+
+  const builtInFloorIds = useMemo(() => new Set(FLOOR_TEXTURES.map((t) => t.id)), []);
+  const builtInWallIds = useMemo(() => new Set(WALL_TEXTURES.map((t) => t.id)), []);
+  const surfaceDefaults = useMemo(
+    () => ({
+      roomPaletteId,
+      customWallColor,
+      customFloorColor,
+      floorTextureId,
+      wallTextureId,
+      floorTextureRepeat,
+      wallTextureRepeat,
+    }),
+    [roomPaletteId, customWallColor, customFloorColor, floorTextureId, wallTextureId, floorTextureRepeat, wallTextureRepeat]
+  );
+
+  const roomVisuals = useMemo(() => rooms.map((room) => {
+    const surface = resolveRoomSurface(
+      room,
+      surfaceDefaults,
+      lightingMode,
+      customTextures,
+      builtInFloorIds,
+      builtInWallIds
+    );
+    const customFloorEntry = surface.floorTextureId?.startsWith('custom:')
+      ? customTextures.find((t) => `custom:${t.id}` === surface.floorTextureId) || null
+      : null;
+    const builtInFloorDataUrl = customFloorEntry
+      ? null
+      : getSurfaceTextureDataUrl(surface.floorTextureId, 'floor');
+    const floor2D = isEvening
+      ? mixHexColors(surface.floorColor, '#ffffff', 0.14)
+      : mixHexColors(surface.floorColor, '#ffffff', 0.42);
+    const floor2DIsDark = getColorLuminance(floor2D) < 135;
+    const wallBorderColor = getColorLuminance(surface.wallColor) > 205
+      ? '#334155'
+      : mixHexColors(surface.wallColor, '#1e293b', 0.55);
+
+    return {
+      room,
+      surface,
+      customFloorEntry,
+      builtInFloorDataUrl,
+      floor2D,
+      floor2DIsDark,
+      wallBorderColor,
+    };
+  }), [rooms, surfaceDefaults, lightingMode, customTextures, builtInFloorIds, builtInWallIds, isEvening]);
+
+  const anyDarkFloor = roomVisuals.some((rv) => rv.floor2DIsDark);
+  const gridMinorColor = snapToGrid
+    ? (anyDarkFloor ? '#9ec0f5' : '#8ab6f2')
+    : (anyDarkFloor ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.12)');
+  const gridMajorColor = snapToGrid
+    ? (anyDarkFloor ? '#c9ddff' : '#4a85e0')
+    : (anyDarkFloor ? 'rgba(255,255,255,0.38)' : 'rgba(0,0,0,0.24)');
+
   const svgRef = useRef(null);
 
   const bounds = useMemo(() => getRoomsBounds(rooms), [rooms]);
+  const sharedDividingWalls = useMemo(
+    () => buildRoomWallSegments(rooms, openings, furniture).filter((s) => s.isShared),
+    [rooms, openings, furniture]
+  );
 
   // Overlap warnings for the item(s) being dragged on the 2D plan.
   const collisions = useMemo(
@@ -161,6 +246,7 @@ function Room2D() {
   );
   const dragRef = useRef({ isDragging: false, itemId: null, offsetX: 0, offsetY: 0 });
   const dragCleanupRef = useRef(null);
+  const openingDragCleanupRef = useRef(null);
 
   // Measure tool state: ruler being dragged and the first picked item.
   const [rulerDraft, setRulerDraft] = useState(null);
@@ -218,6 +304,7 @@ function Room2D() {
     if (rulerCleanupRef.current) rulerCleanupRef.current();
     // Finish an in-progress 2D drag so its history entry is committed.
     if (dragCleanupRef.current) dragCleanupRef.current();
+    if (openingDragCleanupRef.current) openingDragCleanupRef.current();
   }, []);
 
   // Drop a pending pick if its item disappears (removed, cleared or imported over).
@@ -281,6 +368,42 @@ function Room2D() {
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', finishDrag);
     window.addEventListener('blur', finishDrag);
+  };
+
+  // ---- Opening dragging along walls/partitions (2D) ----
+  const handleOpeningMouseDown = (e, opening) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (measureMode) return;
+
+    if (openingDragCleanupRef.current) openingDragCleanupRef.current();
+    selectOpening(opening.id);
+    beginOpeningMove(opening.id);
+
+    let dragging = true;
+    const onMove = (ev) => {
+      if (!dragging) return;
+      ev.preventDefault?.();
+      const pt = getSvgCoordinates(ev);
+      useStore.getState().moveOpening(opening.id, { x: pt.x, y: pt.y });
+    };
+
+    const finishOpeningDrag = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', finishOpeningDrag);
+      window.removeEventListener('blur', finishOpeningDrag);
+      if (openingDragCleanupRef.current === finishOpeningDrag) {
+        openingDragCleanupRef.current = null;
+      }
+      if (!dragging) return;
+      dragging = false;
+      endOpeningMove();
+    };
+
+    openingDragCleanupRef.current = finishOpeningDrag;
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', finishOpeningDrag);
+    window.addEventListener('blur', finishOpeningDrag);
   };
 
   const handleItemClick = (e, item) => {
@@ -406,6 +529,28 @@ function Room2D() {
     try {
       const draggedItem = JSON.parse(data);
       const { x, y } = getSvgCoordinates(e);
+
+      if (draggedItem.isOpening) {
+        const anchor = findNearestWallAnchor(x, y, rooms, furniture, draggedItem.width);
+        if (anchor) {
+          let snappedOffset = anchor.offset;
+          if (snapToGrid && gridSize > 0) {
+            snappedOffset = Math.round(snappedOffset / gridSize) * gridSize;
+          }
+          addOpening({
+            ...draggedItem,
+            hostType: anchor.hostType,
+            roomId: anchor.hostType === 'room' ? anchor.roomId : null,
+            wall: anchor.hostType === 'room' ? anchor.wall : null,
+            partitionId: anchor.hostType === 'partition' ? anchor.partitionId : null,
+            offset: snappedOffset,
+          });
+        } else {
+          addOpeningToActiveRoom(draggedItem);
+        }
+        return;
+      }
+
       let targetX = x - draggedItem.width / 2;
       let targetY = y - draggedItem.depth / 2;
       if (snapToGrid && gridSize > 0) {
@@ -475,7 +620,7 @@ function Room2D() {
             <path
               d={`M ${gridSize} 0 L 0 0 0 ${gridSize}`}
               fill="none"
-              stroke={snapToGrid ? (isEvening ? '#8aa6d4' : '#b7cef2') : (isEvening ? '#c2b9aa' : '#e0e0e0')}
+              stroke={gridMinorColor}
               strokeWidth={snapToGrid ? 0.75 : 0.5}
             />
           </pattern>
@@ -484,7 +629,7 @@ function Room2D() {
             <path
               d={`M ${gridSize * 5} 0 L 0 0 0 ${gridSize * 5}`}
               fill="none"
-              stroke={snapToGrid ? (isEvening ? '#acc2e8' : '#7ba6e8') : (isEvening ? '#9b9183' : '#c0c0c0')}
+              stroke={gridMajorColor}
               strokeWidth={snapToGrid ? 1.2 : 1}
             />
           </pattern>
@@ -492,17 +637,58 @@ function Room2D() {
             <stop offset="0%" stopColor="#ffdfa8" stopOpacity="0.28" />
             <stop offset="100%" stopColor="#1b2436" stopOpacity="0.18" />
           </radialGradient>
-          <filter id="furnitureShadowDay" x="-25%" y="-25%" width="160%" height="160%">
-            <feDropShadow dx="4" dy="5" stdDeviation="3.5" floodColor="#2f2a22" floodOpacity="0.28" />
+          <filter id="furnitureShadowDay" x="-40%" y="-40%" width="190%" height="190%">
+            <feDropShadow dx={shadowDx} dy={shadowDy} stdDeviation={shadowBlur} floodColor="#2f2a22" floodOpacity={shadowAlphaDay} />
           </filter>
-          <filter id="furnitureShadowEvening" x="-30%" y="-30%" width="170%" height="170%">
-            <feDropShadow dx="-5" dy="6" stdDeviation="5" floodColor="#101829" floodOpacity="0.45" />
+          <filter id="furnitureShadowEvening" x="-45%" y="-45%" width="200%" height="200%">
+            <feDropShadow dx={shadowDx} dy={shadowDy} stdDeviation={shadowBlur} floodColor="#101829" floodOpacity={shadowAlphaEvening} />
           </filter>
+          {roomVisuals.map(({ room, surface, customFloorEntry, builtInFloorDataUrl }) => {
+            if (customFloorEntry) {
+              const size = Math.max(40, Math.round(480 / Math.max(1, surface.floorTextureRepeat)));
+              return (
+                <pattern
+                  key={`pat-${room.id}`}
+                  id={`floor-custom-${room.id}`}
+                  width={size}
+                  height={size}
+                  patternUnits="userSpaceOnUse"
+                >
+                  <image
+                    href={customFloorEntry.dataUrl}
+                    width={size}
+                    height={size}
+                    preserveAspectRatio="xMidYMid slice"
+                  />
+                </pattern>
+              );
+            }
+            if (builtInFloorDataUrl) {
+              const size = Math.max(48, Math.round(420 / Math.max(1, surface.floorTextureRepeat)));
+              return (
+                <pattern
+                  key={`pat-${room.id}`}
+                  id={`floor-builtin-${room.id}`}
+                  width={size}
+                  height={size}
+                  patternUnits="userSpaceOnUse"
+                >
+                  <image
+                    href={builtInFloorDataUrl}
+                    width={size}
+                    height={size}
+                    preserveAspectRatio="xMidYMid slice"
+                  />
+                </pattern>
+              );
+            }
+            return null;
+          })}
         </defs>
 
         {/* Rooms: floor, grid, border and a label in the top-left corner */}
         <g className="rooms-layer">
-          {rooms.map((room) => {
+          {roomVisuals.map(({ room, customFloorEntry, builtInFloorDataUrl, floor2D, wallBorderColor }) => {
             const isActive = room.id === activeRoomId;
             return (
               <g
@@ -516,13 +702,25 @@ function Room2D() {
                   y={room.y}
                   width={room.width}
                   height={room.depth}
-                  fill={isEvening ? '#dfd3bf' : '#ffffff'}
+                  fill={customFloorEntry ? `url(#floor-custom-${room.id})` : floor2D}
                   onClick={(e) => {
                     if (measureMode) return;
                     e.stopPropagation();
                     setActiveRoom(room.id);
                   }}
                 />
+                {!customFloorEntry && builtInFloorDataUrl && (
+                  <rect
+                    x={room.x}
+                    y={room.y}
+                    width={room.width}
+                    height={room.depth}
+                    fill={`url(#floor-builtin-${room.id})`}
+                    opacity={isEvening ? 0.45 : 0.72}
+                    style={{ mixBlendMode: 'multiply' }}
+                    pointerEvents="none"
+                  />
+                )}
                 {isEvening && (
                   <rect
                     x={room.x}
@@ -561,8 +759,8 @@ function Room2D() {
                   width={room.width}
                   height={room.depth}
                   fill="none"
-                  stroke={isActive && rooms.length > 1 ? '#0d6efd' : '#333'}
-                  strokeWidth={isActive && rooms.length > 1 ? 3.5 : 3}
+                  stroke={isActive && rooms.length > 1 ? '#0d6efd' : wallBorderColor}
+                  strokeWidth={3.5}
                   pointerEvents="none"
                   data-room-border={room.id}
                 />
@@ -606,15 +804,47 @@ function Room2D() {
               </g>
             );
           })}
+
+          {/* Shared interior seams that contain a door, window, or archway */}
+          {sharedDividingWalls.map((seg) => (
+            <line
+              key={seg.key}
+              x1={seg.axis === 'h' ? seg.start : seg.coord}
+              y1={seg.axis === 'h' ? seg.coord : seg.start}
+              x2={seg.axis === 'h' ? seg.end : seg.coord}
+              y2={seg.axis === 'h' ? seg.coord : seg.end}
+              stroke="#334155"
+              strokeWidth={5}
+              strokeLinecap="square"
+              pointerEvents="none"
+            />
+          ))}
         </g>
 
-        {/* Furniture items */}
+        {/* Furniture & partitions */}
         {furniture.map((item) => {
           const yaw = normalizeRotation(item.rotation).y;
           const isSelected = selectedIds.includes(item.id) || item.id === selectedId;
           const isPending = measureMode && pendingItemId === item.id;
           const isColliding = collisions.collidingIds.has(item.id);
-          const textColor = getContrastColor(item.color);
+
+          let itemFill = item.color;
+          if (isSolidCuttablePartition(item) && item.matchRoomWall !== false) {
+            const icx = item.x + item.width / 2;
+            const icy = item.y + item.depth / 2;
+            const hostVis = roomVisuals.find(
+              (rv) => icx >= rv.room.x && icx <= rv.room.x + rv.room.width && icy >= rv.room.y && icy <= rv.room.y + rv.room.depth
+            ) || roomVisuals[0];
+            if (hostVis) {
+              itemFill = mixHexColors(hostVis.surface.wallColor, '#94a3b8', 0.25);
+            }
+          }
+
+          const isGlassPart = item.type === 'glass-partition';
+          const isSlatPart = item.type === 'slat-partition';
+          const isNarrowPart = isPartitionItem(item);
+          const textColor = isGlassPart ? '#1e293b' : getContrastColor(itemFill);
+
           return (
             <g
               key={item.id}
@@ -630,15 +860,49 @@ function Room2D() {
                 y="0"
                 width={item.width}
                 height={item.depth}
-                fill={item.color}
-                stroke={isColliding ? '#dc3545' : isPending ? '#fd7e14' : isSelected ? '#0d6efd' : '#333'}
-                strokeWidth={isColliding ? 4 : isPending ? 4 : isSelected ? 3 : 1}
+                fill={isGlassPart ? '#d4ecf9' : itemFill}
+                fillOpacity={isGlassPart ? 0.72 : 1}
+                stroke={isColliding ? '#dc3545' : isPending ? '#fd7e14' : isSelected ? '#0d6efd' : (isGlassPart ? (item.color || '#2b3036') : '#334155')}
+                strokeWidth={isColliding ? 4 : isPending ? 4 : isSelected ? 3 : (isGlassPart ? 2.2 : 1.2)}
                 strokeDasharray={isColliding ? '7 3' : isPending ? '8 4' : undefined}
                 strokeLinejoin="round"
-                rx="4"
-                filter={shadowsEnabled ? (isEvening ? 'url(#furnitureShadowEvening)' : 'url(#furnitureShadowDay)') : undefined}
+                rx={isNarrowPart ? 1.5 : 4}
+                filter={shadowsEnabled && !isNarrowPart ? (isEvening ? 'url(#furnitureShadowEvening)' : 'url(#furnitureShadowDay)') : undefined}
                 onMouseDown={(e) => handleItemMouseDown(e, item)}
               />
+
+              {isSlatPart && (
+                <g pointerEvents="none">
+                  {Array.from({ length: Math.max(4, Math.floor(item.width / 12)) }).map((_, idx, arr) => {
+                    const sx = ((idx + 0.5) * item.width) / arr.length;
+                    return (
+                      <line
+                        key={idx}
+                        x1={sx}
+                        y1={1.5}
+                        x2={sx}
+                        y2={Math.max(2, item.depth - 1.5)}
+                        stroke="#292524"
+                        strokeOpacity="0.45"
+                        strokeWidth={1.6}
+                      />
+                    );
+                  })}
+                </g>
+              )}
+
+              {isGlassPart && (
+                <line
+                  x1={2}
+                  y1={item.depth / 2}
+                  x2={Math.max(2, item.width - 2)}
+                  y2={item.depth / 2}
+                  stroke="#0284c7"
+                  strokeWidth={1.4}
+                  strokeDasharray="6 3"
+                  pointerEvents="none"
+                />
+              )}
 
               {/* Red tint marks an item that currently overlaps another one */}
               {isColliding && (
@@ -655,32 +919,256 @@ function Room2D() {
                 />
               )}
 
-              <text
-                x={item.width / 2}
-                y={item.depth / 2}
-                textAnchor="middle"
-                dominantBaseline="middle"
-                fill={textColor}
-                fontSize="12"
-                fontWeight="bold"
-                style={{ pointerEvents: 'none' }}
-              >
-                {item.name}
-              </text>
+              {!isNarrowPart && (
+                <>
+                  <text
+                    x={item.width / 2}
+                    y={item.depth / 2}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                    fill={textColor}
+                    fontSize="12"
+                    fontWeight="bold"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {item.name}
+                  </text>
 
-              <text
-                x={item.width / 2}
-                y={item.depth - 5}
-                textAnchor="middle"
-                fill={textColor}
-                fontSize="10"
-                style={{ pointerEvents: 'none' }}
-              >
-                {item.width}×{item.depth}
-              </text>
+                  <text
+                    x={item.width / 2}
+                    y={item.depth - 5}
+                    textAnchor="middle"
+                    fill={textColor}
+                    fontSize="10"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {item.width}×{item.depth}
+                  </text>
+                </>
+              )}
+
+              {isNarrowPart && isSelected && (
+                <text
+                  x={item.width / 2}
+                  y={-8}
+                  textAnchor="middle"
+                  fill="#0d6efd"
+                  fontSize="10"
+                  fontWeight="700"
+                  fontFamily={SVG_FONT}
+                  style={{ pointerEvents: 'none' }}
+                >
+                  {item.name} · {item.width} cm
+                </text>
+              )}
+
+              {isSelected && showDimensions && !isColliding && (() => {
+                const offset = 14;
+                const tick = 4;
+                const fmt = (v) => `${Math.round(v)} cm`;
+                const wText = `W ${fmt(item.width)}`;
+                const dText = `D ${fmt(item.depth)}`;
+                const hText = `H ${fmt(item.height)}`;
+                const badgeH = 15;
+                const wBadgeW = Math.max(44, wText.length * 6.2 + 10);
+                const dBadgeW = Math.max(44, dText.length * 6.2 + 10);
+                const hBadgeW = Math.max(44, hText.length * 6.2 + 10);
+
+                return (
+                  <g className="item-dimensions-2d" pointerEvents="none">
+                    {/* Width callout (bottom edge) */}
+                    <line x1={0} y1={item.depth + 2} x2={0} y2={item.depth + offset + tick} stroke="#0d6efd" strokeWidth="1" strokeOpacity="0.65" />
+                    <line x1={item.width} y1={item.depth + 2} x2={item.width} y2={item.depth + offset + tick} stroke="#0d6efd" strokeWidth="1" strokeOpacity="0.65" />
+                    <line x1={0} y1={item.depth + offset} x2={item.width} y2={item.depth + offset} stroke="#0d6efd" strokeWidth="1.5" />
+                    <line x1={0} y1={item.depth + offset - tick} x2={0} y2={item.depth + offset + tick} stroke="#0d6efd" strokeWidth="1.5" />
+                    <line x1={item.width} y1={item.depth + offset - tick} x2={item.width} y2={item.depth + offset + tick} stroke="#0d6efd" strokeWidth="1.5" />
+                    <rect x={item.width / 2 - wBadgeW / 2} y={item.depth + offset - badgeH / 2} width={wBadgeW} height={badgeH} rx="4" fill="#0d6efd" />
+                    <text x={item.width / 2} y={item.depth + offset + 0.5} textAnchor="middle" dominantBaseline="central" fill="#ffffff" fontSize="9.5" fontWeight="700" fontFamily={SVG_FONT}>
+                      {wText}
+                    </text>
+
+                    {/* Depth callout (right edge) */}
+                    <line x1={item.width + 2} y1={0} x2={item.width + offset + tick} y2={0} stroke="#0d6efd" strokeWidth="1" strokeOpacity="0.65" />
+                    <line x1={item.width + 2} y1={item.depth} x2={item.width + offset + tick} y2={item.depth} stroke="#0d6efd" strokeWidth="1" strokeOpacity="0.65" />
+                    <line x1={item.width + offset} y1={0} x2={item.width + offset} y2={item.depth} stroke="#0d6efd" strokeWidth="1.5" />
+                    <line x1={item.width + offset - tick} y1={0} x2={item.width + offset + tick} y2={0} stroke="#0d6efd" strokeWidth="1.5" />
+                    <line x1={item.width + offset - tick} y1={item.depth} x2={item.width + offset + tick} y2={item.depth} stroke="#0d6efd" strokeWidth="1.5" />
+                    <rect x={item.width + offset - dBadgeW / 2} y={item.depth / 2 - badgeH / 2} width={dBadgeW} height={badgeH} rx="4" fill="#0d6efd" />
+                    <text x={item.width + offset} y={item.depth / 2 + 0.5} textAnchor="middle" dominantBaseline="central" fill="#ffffff" fontSize="9.5" fontWeight="700" fontFamily={SVG_FONT}>
+                      {dText}
+                    </text>
+
+                    {/* Height tag (top edge) */}
+                    <rect x={item.width / 2 - hBadgeW / 2} y={-offset - badgeH / 2} width={hBadgeW} height={badgeH} rx="4" fill="#1e293b" />
+                    <text x={item.width / 2} y={-offset + 0.5} textAnchor="middle" dominantBaseline="central" fill="#ffffff" fontSize="9.5" fontWeight="700" fontFamily={SVG_FONT}>
+                      {hText}
+                    </text>
+                  </g>
+                );
+              })()}
             </g>
           );
         })}
+
+        {/* Architectural openings (doors, windows, archways) */}
+        <g className="openings-layer">
+          {openings.map((op) => {
+            const tr = resolveOpeningTransform(op, rooms, furniture);
+            if (!tr) return null;
+            const w = tr.width;
+            const maskD = Math.max(8, tr.thickness);
+            const isSelected = op.id === selectedOpeningId;
+            const strokeColor = isSelected ? '#0d6efd' : '#1e293b';
+            const openDeg = Math.max(12, Math.min(110, Number(op.openAngle) || 65));
+            const openRad = (openDeg * Math.PI) / 180;
+            const zSign = tr.inwardLocalZ;
+
+            const renderLeaf2D = (hx, radius, hingeLeft) => {
+              const dirX = hingeLeft ? 1 : -1;
+              const tipX = hx + dirX * radius * Math.cos(openRad);
+              const tipY = zSign * radius * Math.sin(openRad);
+              const sweepFlag = (hingeLeft ? 1 : -1) * zSign > 0 ? 1 : 0;
+              return (
+                <g pointerEvents="none">
+                  <path
+                    d={`M ${hx + dirX * radius} 0 A ${radius} ${radius} 0 0 ${sweepFlag} ${tipX} ${tipY}`}
+                    fill="none"
+                    stroke={isSelected ? '#0d6efd' : '#64748b'}
+                    strokeWidth={1.3}
+                    strokeDasharray="4 3"
+                  />
+                  <line
+                    x1={hx}
+                    y1={0}
+                    x2={tipX}
+                    y2={tipY}
+                    stroke={op.leafColor || '#b45309'}
+                    strokeWidth={3.5}
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={hx}
+                    y1={0}
+                    x2={tipX}
+                    y2={tipY}
+                    stroke={strokeColor}
+                    strokeWidth={1}
+                    strokeLinecap="round"
+                  />
+                </g>
+              );
+            };
+
+            return (
+              <g
+                key={op.id}
+                data-opening-id={op.id}
+                transform={`translate(${tr.centerX}, ${tr.centerY}) rotate(${tr.angleDeg})`}
+                onMouseDown={(e) => handleOpeningMouseDown(e, op)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!measureMode) selectOpening(op.id);
+                }}
+                style={{ cursor: measureMode ? 'default' : 'grab' }}
+              >
+                {/* Invisible hit box covering wall opening */}
+                <rect
+                  x={-w / 2 - 4}
+                  y={-Math.max(14, maskD)}
+                  width={w + 8}
+                  height={Math.max(28, maskD * 2)}
+                  fill="transparent"
+                />
+
+                {/* Clean break mask over wall border */}
+                <rect
+                  x={-w / 2}
+                  y={-maskD / 2 + 1}
+                  width={w}
+                  height={maskD - 2}
+                  fill="#ffffff"
+                  fillOpacity={0.92}
+                  stroke="none"
+                />
+
+                {/* Wall jamb end-caps */}
+                <line x1={-w / 2} y1={-maskD / 2} x2={-w / 2} y2={maskD / 2} stroke={strokeColor} strokeWidth={2.5} />
+                <line x1={w / 2} y1={-maskD / 2} x2={w / 2} y2={maskD / 2} stroke={strokeColor} strokeWidth={2.5} />
+
+                {op.kind === 'door' && renderLeaf2D(op.hinge === 'right' ? w / 2 : -w / 2, w, op.hinge !== 'right')}
+
+                {op.kind === 'double-door' && (
+                  <>
+                    {renderLeaf2D(-w / 2, w / 2, true)}
+                    {renderLeaf2D(w / 2, w / 2, false)}
+                  </>
+                )}
+
+                {op.kind === 'sliding-door' && (
+                  <g pointerEvents="none">
+                    <rect x={-w / 2} y={-2.5} width={w * 0.54} height={2.5} fill="#0284c7" fillOpacity={0.5} stroke={strokeColor} strokeWidth={1} />
+                    <rect x={-w * 0.04} y={0.5} width={w * 0.54} height={2.5} fill="#38bdf8" fillOpacity={0.65} stroke={strokeColor} strokeWidth={1} />
+                  </g>
+                )}
+
+                {op.kind === 'opening' && (
+                  <g pointerEvents="none">
+                    <line x1={-w / 2} y1={-maskD / 2 + 1} x2={w / 2} y2={-maskD / 2 + 1} stroke={strokeColor} strokeWidth={1.2} strokeDasharray="4 3" />
+                    <line x1={-w / 2} y1={maskD / 2 - 1} x2={w / 2} y2={maskD / 2 - 1} stroke={strokeColor} strokeWidth={1.2} strokeDasharray="4 3" />
+                  </g>
+                )}
+
+                {(op.kind === 'window' || op.kind === 'window-wide') && (
+                  <g pointerEvents="none">
+                    <rect
+                      x={-w / 2}
+                      y={-maskD / 2 + 1}
+                      width={w}
+                      height={maskD - 2}
+                      fill="#e0f2fe"
+                      stroke={strokeColor}
+                      strokeWidth={1.6}
+                    />
+                    <line x1={-w / 2} y1={0} x2={w / 2} y2={0} stroke="#0284c7" strokeWidth={1.8} />
+                  </g>
+                )}
+
+                {isSelected && (
+                  <g pointerEvents="none">
+                    <rect
+                      x={-w / 2 - 3}
+                      y={-maskD / 2 - 3}
+                      width={w + 6}
+                      height={maskD + 6}
+                      fill="none"
+                      stroke="#0d6efd"
+                      strokeWidth={1.8}
+                      strokeDasharray="5 3"
+                      rx={2}
+                    />
+                    {showDimensions && (
+                      <g transform={`translate(0, ${-maskD / 2 - 13})`}>
+                        <rect x={-32} y={-8} width={64} height={15} rx={4} fill="#0d6efd" />
+                        <text
+                          x={0}
+                          y={0.5}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill="#ffffff"
+                          fontSize="9.5"
+                          fontWeight="700"
+                          fontFamily={SVG_FONT}
+                        >
+                          {Math.round(w)}×{Math.round(tr.height)}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                )}
+              </g>
+            );
+          })}
+        </g>
 
         {/* Intersection areas of items colliding during a drag */}
         {collisions.pairs.length > 0 && (
