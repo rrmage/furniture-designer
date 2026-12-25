@@ -294,6 +294,8 @@ export const useStore = create(
       // View mode
       viewMode: '3d', // '2d' or '3d'
       renderMode: 'schematic', // 'schematic' or 'realistic'
+      lightingMode: 'day', // 'day' or 'evening'
+      shadowsEnabled: true, // Soft ambient & directional shadows
       editMode: false, // Edit mode for dragging/transforming items
       measureMode: false, // Ruler / furniture distance mode (2D only)
 
@@ -413,6 +415,10 @@ export const useStore = create(
       }),
 
       setRenderMode: (mode) => set({ renderMode: mode }),
+
+      setLightingMode: (mode) => set({ lightingMode: mode === 'evening' ? 'evening' : 'day' }),
+
+      setShadowsEnabled: (enabled) => set({ shadowsEnabled: Boolean(enabled) }),
 
       // Edit mode and measure mode are mutually exclusive.
       setEditMode: (enabled) => set((state) => ({
@@ -1166,6 +1172,8 @@ export const useStore = create(
           selectedIds: [],
           viewMode: current.viewMode,
           renderMode: current.renderMode,
+          lightingMode: current.lightingMode,
+          shadowsEnabled: current.shadowsEnabled,
           editMode: current.editMode,
           measureMode: current.measureMode,
         }

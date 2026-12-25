@@ -8,7 +8,7 @@ import { getItemMaterialName, getMaterialMap } from '../utils/textures';
 function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
   const groupRef = useRef();
   const [hovered, setHovered] = useState(false);
-  const { renderMode, editMode, toggleSelectFurniture } = useStore();
+  const { renderMode, editMode, toggleSelectFurniture, lightingMode } = useStore();
   const { gl } = useThree();
 
   useFrame((state) => {
@@ -362,11 +362,12 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
     const shadeY = item.height - shadeH / 2;
     const poleTop = item.height - shadeH;
     const poleH = Math.max(4, poleTop - baseH);
+    const isEvening = lightingMode === 'evening';
     const shadeMaterial = (
       <meshStandardMaterial
         color="#f4e6c8"
         emissive="#ffd58a"
-        emissiveIntensity={realistic ? 0.65 : 0}
+        emissiveIntensity={isEvening ? (realistic ? 1.55 : 1.15) : (realistic ? 0.65 : 0)}
         roughness={0.85}
         metalness={0}
       />
@@ -374,6 +375,15 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
     const segments = realistic ? 32 : 16;
     return (
       <group>
+        {isEvening && (
+          <pointLight
+            position={[0, shadeY - shadeH * 0.15, 0]}
+            color="#ffd18a"
+            intensity={realistic ? 0.95 : 0.65}
+            distance={320}
+            decay={0}
+          />
+        )}
         <mesh position={[0, baseH / 2, 0]} onPointerDown={handlePointerDown} castShadow receiveShadow>
           <cylinderGeometry args={[baseRadius, baseRadius * 1.1, baseH, segments]} />
           {mainMaterial}
@@ -387,7 +397,7 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
           <cylinderGeometry args={[poleRadius, poleRadius, poleH, 12]} />
           {mainMaterial}
         </mesh>
-        <mesh position={[0, shadeY, 0]} onPointerDown={handlePointerDown} castShadow>
+        <mesh position={[0, shadeY, 0]} onPointerDown={handlePointerDown} castShadow={!isEvening}>
           <cylinderGeometry args={[shadeTopR, shadeBottomR, shadeH, segments]} />
           {shadeMaterial}
         </mesh>

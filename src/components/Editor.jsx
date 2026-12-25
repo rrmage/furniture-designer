@@ -266,12 +266,111 @@ function CameraRig({ bounds, editMode }) {
   );
 }
 
+function SceneLighting({ bounds, rooms, span, lightingMode, shadowsEnabled }) {
+  const { gl, scene } = useThree();
+  const keyLightRef = useRef();
+  const targetObj = useMemo(() => new THREE.Object3D(), []);
+  const isEvening = lightingMode === 'evening';
+
+  const shadowHalf = Math.max(bounds.width, bounds.depth) * 0.85 + 120;
+  const shadowFar = Math.max(4000, span * 8);
+
+  useEffect(() => {
+    targetObj.position.set(bounds.centerX, 0, bounds.centerY);
+    targetObj.updateMatrixWorld();
+    if (keyLightRef.current) {
+      keyLightRef.current.target = targetObj;
+      keyLightRef.current.shadow?.camera?.updateProjectionMatrix();
+    }
+  }, [targetObj, bounds.centerX, bounds.centerY, shadowHalf, shadowFar]);
+
+  useEffect(() => {
+    gl.shadowMap.enabled = shadowsEnabled;
+    gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    gl.shadowMap.needsUpdate = true;
+    scene.traverse((obj) => {
+      if (obj.isMesh && obj.material) {
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((mat) => { mat.needsUpdate = true; });
+        } else {
+          obj.material.needsUpdate = true;
+        }
+      }
+    });
+  }, [gl, scene, shadowsEnabled, lightingMode]);
+
+  const bgColor = isEvening ? '#1c2333' : '#e6ebf0';
+  const keyPosition = isEvening
+    ? [bounds.centerX - span * 0.72, bounds.height * 1.55 + span * 0.22, bounds.maxY + span * 0.55]
+    : [bounds.centerX + span * 0.65, bounds.height * 2.4 + span * 0.35, bounds.maxY + span * 0.65];
+
+  return (
+    <>
+      <color attach="background" args={[bgColor]} />
+      {isEvening && (
+        <fog attach="fog" args={[bgColor, span * 3.5, span * 12]} />
+      )}
+      <primitive object={targetObj} />
+
+      <hemisphereLight
+        args={isEvening ? ['#6c84b8', '#3f352e', 0.45] : ['#ffffff', '#9a8f80', 1.05]}
+      />
+      <ambientLight
+        color={isEvening ? '#6d82b5' : '#fffdf8'}
+        intensity={isEvening ? (shadowsEnabled ? 0.18 : 0.32) : (shadowsEnabled ? 0.28 : 0.42)}
+      />
+
+      <directionalLight
+        ref={keyLightRef}
+        position={keyPosition}
+        color={isEvening ? '#9ab6eb' : '#fff7e8'}
+        intensity={isEvening ? 0.95 : 1.55}
+        castShadow={shadowsEnabled}
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-near={10}
+        shadow-camera-far={shadowFar}
+        shadow-camera-left={-shadowHalf}
+        shadow-camera-right={shadowHalf}
+        shadow-camera-top={shadowHalf}
+        shadow-camera-bottom={-shadowHalf}
+        shadow-bias={-0.0004}
+        shadow-normalBias={1.2}
+        shadow-radius={3}
+      />
+
+      {/* Soft opposite fill light so shadowed faces retain detail */}
+      <directionalLight
+        position={[
+          bounds.centerX + (isEvening ? span * 0.55 : -span * 0.55),
+          bounds.height * 1.4,
+          bounds.minY - span * 0.45,
+        ]}
+        color={isEvening ? '#ffbe82' : '#cfe0f5'}
+        intensity={isEvening ? 0.28 : 0.32}
+      />
+
+      {/* Warm interior ceiling lights in each room during evening mode */}
+      {isEvening && rooms.map((room) => (
+        <pointLight
+          key={`evening-light-${room.id}`}
+          position={[room.x + room.width / 2, room.height * 0.88, room.y + room.depth / 2]}
+          color="#ffcf91"
+          intensity={0.72}
+          distance={Math.max(room.width, room.depth) * 1.45}
+          decay={0}
+        />
+      ))}
+    </>
+  );
+}
+
 function Editor() {
   const {
     viewMode, rooms, activeRoomId, furniture,
     selectFurniture, clearSelection, selectedId, selectedIds,
     getTotalPrice, renderMode, setRenderMode, editMode, setEditMode, addFurniture,
     measureMode, setMeasureMode, draggingIds,
+    lightingMode, setLightingMode, shadowsEnabled, setShadowsEnabled,
   } = useStore();
   const totalPrice = getTotalPrice();
   const canvasRef = useRef(null);
@@ -390,6 +489,24 @@ function Editor() {
           >
             📏 Measure
           </Button>
+          <Button
+            variant={lightingMode === 'evening' ? 'dark' : 'outline-secondary'}
+            size="sm"
+            onClick={() => setLightingMode(lightingMode === 'day' ? 'evening' : 'day')}
+            aria-pressed={lightingMode === 'evening'}
+            title={lightingMode === 'day' ? 'Switch to evening ambient lighting' : 'Switch to daylight ambient lighting'}
+          >
+            {lightingMode === 'day' ? '☀️ Day' : '🌙 Evening'}
+          </Button>
+          <Button
+            variant={shadowsEnabled ? 'secondary' : 'outline-secondary'}
+            size="sm"
+            onClick={() => setShadowsEnabled(!shadowsEnabled)}
+            aria-pressed={shadowsEnabled}
+            title={shadowsEnabled ? 'Turn shadows off' : 'Turn shadows on'}
+          >
+            {shadowsEnabled ? 'Shadows On' : 'Shadows Off'}
+          </Button>
         </div>
       </div>
 
@@ -406,23 +523,25 @@ function Editor() {
           <Room2D />
         ) : (
           <Canvas
+            shadows="soft"
             style={{ width: '100%', height: '100%' }}
             gl={{ preserveDrawingBuffer: true, antialias: true }}
             onPointerMissed={() => clearSelection()}
           >
             <PerspectiveCamera makeDefault fov={50} near={10} far={30000} position={[250, 320, 720]} />
 
-            <hemisphereLight args={['#ffffff', '#9a8f80', 1.1]} />
-            <ambientLight intensity={0.35} />
-            <directionalLight
-              position={[bounds.centerX + 200, bounds.height * 2.5, bounds.maxY + 300]}
-              intensity={1.4}
+            <SceneLighting
+              bounds={bounds}
+              rooms={rooms}
+              span={span}
+              lightingMode={lightingMode}
+              shadowsEnabled={shadowsEnabled}
             />
 
             {/* Surrounding ground (fills the space around the rooms) */}
-            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[bounds.centerX, -0.5, bounds.centerY]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[bounds.centerX, -0.5, bounds.centerY]} receiveShadow>
               <planeGeometry args={[span * 24, span * 24]} />
-              <meshStandardMaterial color="#cfc8ba" />
+              <meshStandardMaterial color={lightingMode === 'evening' ? '#2c3342' : '#cfc8ba'} />
             </mesh>
 
             {/* Floors, grids and exterior walls of every room */}
@@ -430,12 +549,15 @@ function Editor() {
               const cx = room.x + room.width / 2;
               const cz = room.y + room.depth / 2;
               const isActive = room.id === activeRoomId;
-              const wallColor = '#e8e4dc';
+              const wallColor = lightingMode === 'evening' ? '#c9c1b6' : '#e8e4dc';
+              const floorColor = lightingMode === 'evening'
+                ? (isActive && rooms.length > 1 ? '#dbd0bf' : '#cfc3b1')
+                : (isActive && rooms.length > 1 ? '#f5f0e6' : '#efe9df');
               return (
                 <group key={room.id} name={`room-${room.id}`}>
-                  <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, 0, cz]}>
+                  <mesh rotation={[-Math.PI / 2, 0, 0]} position={[cx, 0, cz]} receiveShadow>
                     <planeGeometry args={[room.width, room.depth]} />
-                    <meshStandardMaterial color={isActive && rooms.length > 1 ? '#f5f0e6' : '#efe9df'} />
+                    <meshStandardMaterial color={floorColor} />
                   </mesh>
 
                   <Grid
@@ -443,33 +565,33 @@ function Editor() {
                     args={[room.width, room.depth]}
                     cellSize={10}
                     cellThickness={0.5}
-                    cellColor="#c9c1b3"
+                    cellColor={lightingMode === 'evening' ? '#857d72' : '#c9c1b3'}
                     sectionSize={50}
                     sectionThickness={1}
-                    sectionColor="#9e9485"
+                    sectionColor={lightingMode === 'evening' ? '#aba193' : '#9e9485'}
                     fadeDistance={span * 8}
                   />
 
                   {!isSideShared(rooms, room, 'left') && (
-                    <mesh position={[room.x, room.height / 2, cz]}>
+                    <mesh position={[room.x, room.height / 2, cz]} receiveShadow>
                       <boxGeometry args={[10, room.height, room.depth]} />
                       <meshStandardMaterial color={wallColor} transparent opacity={0.35} depthWrite={false} />
                     </mesh>
                   )}
                   {!isSideShared(rooms, room, 'right') && (
-                    <mesh position={[room.x + room.width, room.height / 2, cz]}>
+                    <mesh position={[room.x + room.width, room.height / 2, cz]} receiveShadow>
                       <boxGeometry args={[10, room.height, room.depth]} />
                       <meshStandardMaterial color={wallColor} transparent opacity={0.35} depthWrite={false} />
                     </mesh>
                   )}
                   {!isSideShared(rooms, room, 'top') && (
-                    <mesh position={[cx, room.height / 2, room.y]}>
+                    <mesh position={[cx, room.height / 2, room.y]} receiveShadow>
                       <boxGeometry args={[room.width, room.height, 10]} />
                       <meshStandardMaterial color={wallColor} transparent opacity={0.35} depthWrite={false} />
                     </mesh>
                   )}
                   {!isSideShared(rooms, room, 'bottom') && (
-                    <mesh position={[cx, room.height / 2, room.y + room.depth]}>
+                    <mesh position={[cx, room.height / 2, room.y + room.depth]} receiveShadow>
                       <boxGeometry args={[room.width, room.height, 10]} />
                       <meshStandardMaterial color={wallColor} transparent opacity={0.35} depthWrite={false} />
                     </mesh>

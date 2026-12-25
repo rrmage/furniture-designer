@@ -147,8 +147,9 @@ function Room2D() {
     selectFurniture, toggleSelectFurniture, clearSelection,
     selectedId, selectedIds, moveFurniture, addFurniture,
     measureMode, measurements, addMeasurement, beginMove, endMove,
-    draggingIds,
+    draggingIds, lightingMode, shadowsEnabled,
   } = useStore();
+  const isEvening = lightingMode === 'evening';
   const svgRef = useRef(null);
 
   const bounds = useMemo(() => getRoomsBounds(rooms), [rooms]);
@@ -453,7 +454,7 @@ function Room2D() {
         ref={svgRef}
         className="room-grid"
         viewBox={`${bounds.minX} ${bounds.minY} ${bounds.width} ${bounds.depth}`}
-        style={{ background: '#eef1f4', cursor: 'crosshair', display: 'block' }}
+        style={{ background: isEvening ? '#242c3d' : '#eef1f4', cursor: 'crosshair', display: 'block' }}
         onDragOver={handleDragOver}
         onDrop={handleDrop}
         onClick={() => clearSelection()}
@@ -462,12 +463,22 @@ function Room2D() {
         {/* Grid pattern (aligned to world coordinates, shared by all rooms) */}
         <defs>
           <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e0e0e0" strokeWidth="0.5" />
+            <path d="M 20 0 L 0 0 0 20" fill="none" stroke={isEvening ? '#c2b9aa' : '#e0e0e0'} strokeWidth="0.5" />
           </pattern>
           <pattern id="gridLarge" width="100" height="100" patternUnits="userSpaceOnUse">
             <rect width="100" height="100" fill="url(#grid)" />
-            <path d="M 100 0 L 0 0 0 100" fill="none" stroke="#c0c0c0" strokeWidth="1" />
+            <path d="M 100 0 L 0 0 0 100" fill="none" stroke={isEvening ? '#9b9183' : '#c0c0c0'} strokeWidth="1" />
           </pattern>
+          <radialGradient id="eveningRoomGlow" cx="50%" cy="50%" r="65%">
+            <stop offset="0%" stopColor="#ffdfa8" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#1b2436" stopOpacity="0.18" />
+          </radialGradient>
+          <filter id="furnitureShadowDay" x="-25%" y="-25%" width="160%" height="160%">
+            <feDropShadow dx="4" dy="5" stdDeviation="3.5" floodColor="#2f2a22" floodOpacity="0.28" />
+          </filter>
+          <filter id="furnitureShadowEvening" x="-30%" y="-30%" width="170%" height="170%">
+            <feDropShadow dx="-5" dy="6" stdDeviation="5" floodColor="#101829" floodOpacity="0.45" />
+          </filter>
         </defs>
 
         {/* Rooms: floor, grid, border and a label in the top-left corner */}
@@ -486,13 +497,23 @@ function Room2D() {
                   y={room.y}
                   width={room.width}
                   height={room.depth}
-                  fill="#ffffff"
+                  fill={isEvening ? '#dfd3bf' : '#ffffff'}
                   onClick={(e) => {
                     if (measureMode) return;
                     e.stopPropagation();
                     setActiveRoom(room.id);
                   }}
                 />
+                {isEvening && (
+                  <rect
+                    x={room.x}
+                    y={room.y}
+                    width={room.width}
+                    height={room.depth}
+                    fill="url(#eveningRoomGlow)"
+                    pointerEvents="none"
+                  />
+                )}
                 <rect
                   x={room.x}
                   y={room.y}
@@ -596,6 +617,7 @@ function Room2D() {
                 strokeDasharray={isColliding ? '7 3' : isPending ? '8 4' : undefined}
                 strokeLinejoin="round"
                 rx="4"
+                filter={shadowsEnabled ? (isEvening ? 'url(#furnitureShadowEvening)' : 'url(#furnitureShadowDay)') : undefined}
                 onMouseDown={(e) => handleItemMouseDown(e, item)}
               />
 
