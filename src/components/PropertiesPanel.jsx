@@ -460,9 +460,12 @@ function PropertiesPanel({ onCollapse }) {
     updateFurniturePrice(selectedId, price);
   };
 
+  const isCustomModel = selectedItem.type === 'custom-model' || Boolean(selectedItem.customModelId);
+
   const handleMaterialSelect = (texture) => {
     updateFurniture(selectedId, {
       ...(isSolidCuttablePartition(selectedItem) ? { matchRoomWall: false } : {}),
+      ...(isCustomModel ? { useOriginalMaterial: false } : {}),
       material: texture.name,
       customTextureId: undefined,
       color: texture.color,
@@ -476,6 +479,7 @@ function PropertiesPanel({ onCollapse }) {
   const handleCustomColor = (color) => {
     updateFurniture(selectedId, {
       ...(isSolidCuttablePartition(selectedItem) ? { matchRoomWall: false } : {}),
+      ...(isCustomModel ? { useOriginalMaterial: false } : {}),
       color,
       material: undefined,
       customTextureId: undefined,
@@ -485,6 +489,7 @@ function PropertiesPanel({ onCollapse }) {
   const handleApplyCustomPattern = (textureEntry) => {
     updateFurniture(selectedId, {
       ...(isSolidCuttablePartition(selectedItem) ? { matchRoomWall: false } : {}),
+      ...(isCustomModel ? { useOriginalMaterial: false } : {}),
       customTextureId: textureEntry.id,
       material: undefined,
       textureRepeat: selectedItem.textureRepeat || 2,
@@ -663,12 +668,25 @@ function PropertiesPanel({ onCollapse }) {
         </InspectorSection>
 
         <InspectorSection icon={<Palette className="h-3.5 w-3.5" />} title="Material & Texture">
+          {isCustomModel && (
+            <div className="border-b border-slate-100 pb-2">
+              <StudioSwitch
+                id="custom-model-original-mat"
+                label="Use original GLB textures"
+                checked={selectedItem.useOriginalMaterial !== false}
+                onChange={(val) => updateFurniture(selectedId, { useOriginalMaterial: val })}
+                className="w-full"
+              />
+            </div>
+          )}
           <p className="text-[11px] text-slate-500">
-            {selectedItem.customTextureId
-              ? `Custom: ${customTextures.find((t) => t.id === selectedItem.customTextureId)?.name || 'Uploaded'}`
-              : selectedItem.material
-                ? `Active: ${selectedItem.material}`
-                : 'Select a swatch or upload a pattern.'}
+            {isCustomModel && selectedItem.useOriginalMaterial !== false
+              ? 'Showing embedded GLB materials. Pick a swatch or pattern to override.'
+              : selectedItem.customTextureId
+                ? `Custom: ${customTextures.find((t) => t.id === selectedItem.customTextureId)?.name || 'Uploaded'}`
+                : selectedItem.material
+                  ? `Active: ${selectedItem.material}`
+                  : 'Select a swatch or upload a pattern.'}
           </p>
 
           <div className="space-y-2.5">

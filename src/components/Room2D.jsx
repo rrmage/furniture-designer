@@ -11,6 +11,7 @@ import {
 } from '../utils/measure';
 import { findDragCollisions } from '../utils/collisions';
 import { getRoomsBounds } from '../utils/rooms';
+import { getWorkspaceBounds2D, snapTracedRoomRect } from '../utils/underlay';
 import { FLOOR_TEXTURES, WALL_TEXTURES } from '../utils/primitives';
 import { getColorLuminance, mixHexColors, resolveRoomSurface } from '../utils/palettes';
 import { getSurfaceTextureDataUrl } from '../utils/texturePainters';
@@ -163,7 +164,10 @@ function Room2D() {
     roomPaletteId, customWallColor, customFloorColor,
     floorTextureId, wallTextureId, floorTextureRepeat, wallTextureRepeat,
     customTextures, showDimensions,
+    underlay, underlayDataUrl, underlayTool, underlayCalibrationPoints,
+    setUnderlayCalibrationPoints, setUnderlayTool, updateUnderlay, addTracedRoom,
   } = useStore();
+  const underlayVisible = Boolean(underlay?.visible && underlayDataUrl);
   const isEvening = lightingMode === 'evening';
   const azRad = (sunAzimuth * Math.PI) / 180;
   const elRad = (sunElevation * Math.PI) / 180;
@@ -233,7 +237,11 @@ function Room2D() {
 
   const svgRef = useRef(null);
 
-  const bounds = useMemo(() => getRoomsBounds(rooms), [rooms]);
+  const roomsBounds = useMemo(() => getRoomsBounds(rooms), [rooms]);
+  const bounds = useMemo(
+    () => getWorkspaceBounds2D(roomsBounds, underlay, underlayDataUrl),
+    [roomsBounds, underlay, underlayDataUrl]
+  );
   const sharedDividingWalls = useMemo(
     () => buildRoomWallSegments(rooms, openings, furniture).filter((s) => s.isShared),
     [rooms, openings, furniture]
@@ -247,10 +255,14 @@ function Room2D() {
   const dragRef = useRef({ isDragging: false, itemId: null, offsetX: 0, offsetY: 0 });
   const dragCleanupRef = useRef(null);
   const openingDragCleanupRef = useRef(null);
+  const underlayMoveCleanupRef = useRef(null);
+  const traceCleanupRef = useRef(null);
 
   // Measure tool state: ruler being dragged and the first picked item.
   const [rulerDraft, setRulerDraft] = useState(null);
   const [pendingItemId, setPendingItemId] = useState(null);
+  const [calHover, setCalHover] = useState(null);
+  const [traceDraft, setTraceDraft] = useState(null);
   const rulerCleanupRef = useRef(null);
 
   const pendingItem = pendingItemId != null
@@ -300,11 +312,44 @@ function Room2D() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measureMode]);
 
+  useEffect(() => {
+    if (underlayTool !== 'calibrate') setCalHover(null);
+    if (underlayTool !== 'trace-room') {
+      if (traceCleanupRef.current) traceCleanupRef.current();
+      setTraceDraft(null);
+    }
+    if (underlayTool !== 'move' && underlayMoveCleanupRef.current) {
+      underlayMoveCleanupRef.current();
+    }
+  }, [underlayTool]);
+
+  useEffect(() => {
+    if (underlayTool === 'none') return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (traceCleanupRef.current) {
+        traceCleanupRef.current();
+        setTraceDraft(null);
+        return;
+      }
+      if (underlayTool === 'calibrate' && underlayCalibrationPoints?.p1) {
+        setUnderlayCalibrationPoints(null);
+        setCalHover(null);
+        return;
+      }
+      setUnderlayTool('none');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [underlayTool, underlayCalibrationPoints, setUnderlayCalibrationPoints, setUnderlayTool]);
+
   useEffect(() => () => {
     if (rulerCleanupRef.current) rulerCleanupRef.current();
     // Finish an in-progress 2D drag so its history entry is committed.
     if (dragCleanupRef.current) dragCleanupRef.current();
     if (openingDragCleanupRef.current) openingDragCleanupRef.current();
+    if (underlayMoveCleanupRef.current) underlayMoveCleanupRef.current();
+    if (traceCleanupRef.current) traceCleanupRef.current();
   }, []);
 
   // Drop a pending pick if its item disappears (removed, cleared or imported over).
@@ -507,8 +552,125 @@ function Room2D() {
     window.addEventListener('blur', onBlur);
   };
 
+  const handleUnderlayDragStart = (e) => {
+    if (e.button !== 0 || underlayTool !== 'move' || !underlay || underlay.locked) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (underlayMoveCleanupRef.current) underlayMoveCleanupRef.current();
+
+    const startPt = getSvgCoordinates(e);
+    const originX = underlay.x;
+    const originY = underlay.y;
+
+    const onMove = (ev) => {
+      const cur = getSvgCoordinates(ev);
+      updateUnderlay({
+        x: Math.round((originX + (cur.x - startPt.x)) * 10) / 10,
+        y: Math.round((originY + (cur.y - startPt.y)) * 10) / 10,
+      });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', cleanup);
+      window.removeEventListener('blur', cleanup);
+      if (underlayMoveCleanupRef.current === cleanup) underlayMoveCleanupRef.current = null;
+    };
+
+    underlayMoveCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', cleanup);
+    window.addEventListener('blur', cleanup);
+  };
+
+  const startTraceRoom = (e) => {
+    if (traceCleanupRef.current) traceCleanupRef.current();
+    const startPt = getSvgCoordinates(e);
+    const initial = snapTracedRoomRect(
+      { x1: startPt.x, y1: startPt.y, x2: startPt.x, y2: startPt.y },
+      rooms,
+      snapToGrid,
+      gridSize
+    );
+    setTraceDraft(initial);
+
+    let cleanup;
+    const computeTrace = (ev) => {
+      const curPt = getSvgCoordinates(ev);
+      const state = useStore.getState();
+      return snapTracedRoomRect(
+        { x1: startPt.x, y1: startPt.y, x2: curPt.x, y2: curPt.y },
+        state.rooms,
+        state.snapToGrid,
+        state.gridSize
+      );
+    };
+
+    const onMove = (ev) => {
+      setTraceDraft(computeTrace(ev));
+    };
+
+    const onUp = (ev) => {
+      const snapped = computeTrace(ev);
+      cleanup();
+      setTraceDraft(null);
+      if (!snapped.tooSmall && !snapped.overlapsExisting) {
+        useStore.getState().addTracedRoom(snapped.rect);
+      }
+    };
+
+    const onBlur = () => {
+      cleanup();
+      setTraceDraft(null);
+    };
+
+    cleanup = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onBlur);
+      if (traceCleanupRef.current === cleanup) traceCleanupRef.current = null;
+    };
+
+    traceCleanupRef.current = cleanup;
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onBlur);
+  };
+
+  const handleSvgMouseMove = (e) => {
+    if (underlayTool === 'calibrate' && underlayCalibrationPoints?.p1 && !underlayCalibrationPoints?.p2) {
+      setCalHover(getSvgCoordinates(e));
+    }
+  };
+
   const handleSvgMouseDown = (e) => {
-    if (!measureMode || e.button !== 0) return;
+    if (e.button !== 0) return;
+
+    if (underlayTool === 'calibrate') {
+      e.preventDefault();
+      e.stopPropagation();
+      const pt = getSvgCoordinates(e);
+      const cur = underlayCalibrationPoints;
+      if (!cur?.p1 || cur?.p2) {
+        setUnderlayCalibrationPoints({ p1: pt, p2: null });
+        setCalHover(pt);
+      } else {
+        if (Math.hypot(pt.x - cur.p1.x, pt.y - cur.p1.y) >= 1) {
+          setUnderlayCalibrationPoints({ p1: cur.p1, p2: pt });
+          setCalHover(null);
+        }
+      }
+      return;
+    }
+
+    if (underlayTool === 'trace-room') {
+      e.preventDefault();
+      e.stopPropagation();
+      startTraceRoom(e);
+      return;
+    }
+
+    if (!measureMode) return;
     e.preventDefault();
     startRuler(e);
   };
@@ -608,10 +770,17 @@ function Room2D() {
         ref={svgRef}
         className="room-grid"
         viewBox={`${bounds.minX} ${bounds.minY} ${bounds.width} ${bounds.depth}`}
-        style={{ background: isEvening ? '#242c3d' : '#eef1f4', cursor: 'crosshair', display: 'block' }}
+        style={{
+          background: isEvening ? '#242c3d' : '#eef1f4',
+          cursor: underlayTool === 'move' ? 'grab' : 'crosshair',
+          display: 'block',
+        }}
         onDragOver={handleDragOver}
         onDrop={handleDrop}
-        onClick={() => clearSelection()}
+        onClick={() => {
+          if (underlayTool === 'none') clearSelection();
+        }}
+        onMouseMove={handleSvgMouseMove}
         onMouseDown={handleSvgMouseDown}
       >
         {/* Grid pattern (aligned to world coordinates, shared by all rooms) */}
@@ -686,8 +855,54 @@ function Room2D() {
           })}
         </defs>
 
+        {/* Optional calibrated BTI/PNG floorplan underlay */}
+        {underlayVisible && (() => {
+          const ucx = underlay.x + underlay.widthCm / 2;
+          const ucy = underlay.y + underlay.heightCm / 2;
+          const rotTransform = underlay.rotationDeg
+            ? `rotate(${underlay.rotationDeg} ${ucx} ${ucy})`
+            : undefined;
+          const canMoveUnderlay = underlayTool === 'move' && !underlay.locked;
+          return (
+            <g
+              className="underlay-layer"
+              transform={rotTransform}
+              onMouseDown={handleUnderlayDragStart}
+              style={{
+                cursor: canMoveUnderlay ? 'grab' : 'inherit',
+                pointerEvents: canMoveUnderlay ? 'all' : 'none',
+              }}
+            >
+              <image
+                href={underlayDataUrl}
+                x={underlay.x}
+                y={underlay.y}
+                width={underlay.widthCm}
+                height={underlay.heightCm}
+                opacity={underlay.opacity ?? 0.48}
+                preserveAspectRatio="none"
+              />
+              {canMoveUnderlay && (
+                <rect
+                  x={underlay.x}
+                  y={underlay.y}
+                  width={underlay.widthCm}
+                  height={underlay.heightCm}
+                  fill="none"
+                  stroke="#0d6efd"
+                  strokeWidth={2 * getLabelScale(bounds)}
+                  strokeDasharray="10 6"
+                />
+              )}
+            </g>
+          );
+        })()}
+
         {/* Rooms: floor, grid, border and a label in the top-left corner */}
-        <g className="rooms-layer">
+        <g
+          className="rooms-layer"
+          pointerEvents={underlayTool !== 'none' ? 'none' : undefined}
+        >
           {roomVisuals.map(({ room, customFloorEntry, builtInFloorDataUrl, floor2D, wallBorderColor }) => {
             const isActive = room.id === activeRoomId;
             return (
@@ -703,8 +918,9 @@ function Room2D() {
                   width={room.width}
                   height={room.depth}
                   fill={customFloorEntry ? `url(#floor-custom-${room.id})` : floor2D}
+                  fillOpacity={underlayVisible ? 0.34 : 1}
                   onClick={(e) => {
-                    if (measureMode) return;
+                    if (measureMode || underlayTool !== 'none') return;
                     e.stopPropagation();
                     setActiveRoom(room.id);
                   }}
@@ -716,7 +932,7 @@ function Room2D() {
                     width={room.width}
                     height={room.depth}
                     fill={`url(#floor-builtin-${room.id})`}
-                    opacity={isEvening ? 0.45 : 0.72}
+                    opacity={isEvening ? (underlayVisible ? 0.2 : 0.45) : (underlayVisible ? 0.28 : 0.72)}
                     style={{ mixBlendMode: 'multiply' }}
                     pointerEvents="none"
                   />
@@ -822,6 +1038,7 @@ function Room2D() {
         </g>
 
         {/* Furniture & partitions */}
+        <g pointerEvents={underlayTool !== 'none' ? 'none' : undefined}>
         {furniture.map((item) => {
           const yaw = normalizeRotation(item.rotation).y;
           const isSelected = selectedIds.includes(item.id) || item.id === selectedId;
@@ -843,6 +1060,7 @@ function Room2D() {
           const isGlassPart = item.type === 'glass-partition';
           const isSlatPart = item.type === 'slat-partition';
           const isNarrowPart = isPartitionItem(item);
+          const isCustomModel = item.type === 'custom-model';
           const textColor = isGlassPart ? '#1e293b' : getContrastColor(itemFill);
 
           return (
@@ -900,6 +1118,22 @@ function Room2D() {
                   stroke="#0284c7"
                   strokeWidth={1.4}
                   strokeDasharray="6 3"
+                  pointerEvents="none"
+                />
+              )}
+
+              {isCustomModel && item.width >= 20 && item.depth >= 20 && (
+                <rect
+                  x={3}
+                  y={3}
+                  width={Math.max(2, item.width - 6)}
+                  height={Math.max(2, item.depth - 6)}
+                  fill="none"
+                  stroke={textColor}
+                  strokeOpacity={0.35}
+                  strokeWidth={1}
+                  strokeDasharray="4 2"
+                  rx={2}
                   pointerEvents="none"
                 />
               )}
@@ -1009,9 +1243,10 @@ function Room2D() {
             </g>
           );
         })}
+        </g>
 
         {/* Architectural openings (doors, windows, archways) */}
-        <g className="openings-layer">
+        <g className="openings-layer" pointerEvents={underlayTool !== 'none' ? 'none' : undefined}>
           {openings.map((op) => {
             const tr = resolveOpeningTransform(op, rooms, furniture);
             if (!tr) return null;
@@ -1222,6 +1457,175 @@ function Room2D() {
             )}
           </g>
         )}
+
+        {/* Interactive 2-point scale calibration preview */}
+        {underlayTool === 'calibrate' && underlayCalibrationPoints?.p1 && (() => {
+          const p1 = underlayCalibrationPoints.p1;
+          const p2 = underlayCalibrationPoints.p2 || calHover;
+          const scale = getLabelScale(bounds);
+          const spanCm = p2 ? Math.hypot(p2.x - p1.x, p2.y - p1.y) : 0;
+          const midX = p2 ? (p1.x + p2.x) / 2 : p1.x;
+          const midY = p2 ? (p1.y + p2.y) / 2 : p1.y;
+          const spanLabel = `${Math.round(spanCm)} cm`;
+          const pillW = estimateLabelWidth(spanLabel) * scale;
+          return (
+            <g className="calibration-overlay" pointerEvents="none">
+              {p2 && spanCm > 0.5 && (
+                <>
+                  <line
+                    x1={p1.x}
+                    y1={p1.y}
+                    x2={p2.x}
+                    y2={p2.y}
+                    stroke="#ffffff"
+                    strokeWidth={5 * scale}
+                    strokeLinecap="round"
+                    opacity={0.85}
+                  />
+                  <line
+                    x1={p1.x}
+                    y1={p1.y}
+                    x2={p2.x}
+                    y2={p2.y}
+                    stroke="#1d4ed8"
+                    strokeWidth={2.2 * scale}
+                    strokeDasharray={underlayCalibrationPoints.p2 ? undefined : '6 4'}
+                    strokeLinecap="round"
+                  />
+                  <rect
+                    x={midX - pillW / 2}
+                    y={midY - 10 * scale}
+                    width={pillW}
+                    height={20 * scale}
+                    rx={5 * scale}
+                    fill="#1d4ed8"
+                  />
+                  <text
+                    x={midX}
+                    y={midY + 0.5}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#ffffff"
+                    fontSize={11.5 * scale}
+                    fontWeight={700}
+                    fontFamily={SVG_FONT}
+                  >
+                    {spanLabel}
+                  </text>
+                </>
+              )}
+              <circle cx={p1.x} cy={p1.y} r={5 * scale} fill="#1d4ed8" stroke="#ffffff" strokeWidth={1.8 * scale} />
+              <text
+                x={p1.x}
+                y={p1.y - 11 * scale}
+                textAnchor="middle"
+                fill="#1d4ed8"
+                fontSize={11 * scale}
+                fontWeight={800}
+                fontFamily={SVG_FONT}
+              >
+                A
+              </text>
+              {underlayCalibrationPoints.p2 && (
+                <>
+                  <circle cx={underlayCalibrationPoints.p2.x} cy={underlayCalibrationPoints.p2.y} r={5 * scale} fill="#1d4ed8" stroke="#ffffff" strokeWidth={1.8 * scale} />
+                  <text
+                    x={underlayCalibrationPoints.p2.x}
+                    y={underlayCalibrationPoints.p2.y - 11 * scale}
+                    textAnchor="middle"
+                    fill="#1d4ed8"
+                    fontSize={11 * scale}
+                    fontWeight={800}
+                    fontFamily={SVG_FONT}
+                  >
+                    B
+                  </text>
+                </>
+              )}
+            </g>
+          );
+        })()}
+
+        {/* Interactive room-tracing drag rectangle + shared-wall snap guides */}
+        {underlayTool === 'trace-room' && traceDraft && (() => {
+          const { rect, tooSmall, overlapsExisting, guides } = traceDraft;
+          const scale = getLabelScale(bounds);
+          const invalid = tooSmall || overlapsExisting;
+          const stroke = invalid ? '#dc2626' : '#059669';
+          const fill = invalid ? '#ef4444' : '#10b981';
+          const dimsLabel = overlapsExisting
+            ? 'Overlaps existing room'
+            : tooSmall
+              ? `${rect.width}×${rect.depth} cm (min 40)`
+              : `${rect.width}×${rect.depth} cm`;
+          const badgeW = estimateLabelWidth(dimsLabel) * scale;
+          return (
+            <g className="trace-room-overlay" pointerEvents="none">
+              {guides.map((g, idx) => (
+                g.axis === 'v' ? (
+                  <line
+                    key={`vg-${idx}`}
+                    x1={g.coord}
+                    y1={bounds.minY}
+                    x2={g.coord}
+                    y2={bounds.minY + bounds.depth}
+                    stroke="#059669"
+                    strokeWidth={1.2 * scale}
+                    strokeDasharray="6 4"
+                    opacity={0.75}
+                  />
+                ) : (
+                  <line
+                    key={`hg-${idx}`}
+                    x1={bounds.minX}
+                    y1={g.coord}
+                    x2={bounds.minX + bounds.width}
+                    y2={g.coord}
+                    stroke="#059669"
+                    strokeWidth={1.2 * scale}
+                    strokeDasharray="6 4"
+                    opacity={0.75}
+                  />
+                )
+              ))}
+              <rect
+                x={rect.x}
+                y={rect.y}
+                width={rect.width}
+                height={rect.depth}
+                fill={fill}
+                fillOpacity={0.22}
+                stroke={stroke}
+                strokeWidth={2.5 * scale}
+                strokeDasharray="8 4"
+              />
+              {rect.width > 12 && rect.depth > 12 && (
+                <>
+                  <rect
+                    x={rect.x + rect.width / 2 - badgeW / 2}
+                    y={rect.y + rect.depth / 2 - 10 * scale}
+                    width={badgeW}
+                    height={20 * scale}
+                    rx={5 * scale}
+                    fill={stroke}
+                  />
+                  <text
+                    x={rect.x + rect.width / 2}
+                    y={rect.y + rect.depth / 2 + 0.5}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#ffffff"
+                    fontSize={11 * scale}
+                    fontWeight={700}
+                    fontFamily={SVG_FONT}
+                  >
+                    {dimsLabel}
+                  </text>
+                </>
+              )}
+            </g>
+          );
+        })()}
       </svg>
     </>
   );

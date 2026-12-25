@@ -2,6 +2,7 @@ import { Suspense, lazy, useMemo, useRef, useState } from 'react';
 import {
   Box,
   DraftingCompass,
+  FileImage,
   Glasses,
   Grid3X3,
   Home,
@@ -17,6 +18,7 @@ import { useStore } from '../store/useStore';
 import Room2D from './Room2D';
 import CollisionWarning from './CollisionWarning';
 import LightingPopover from './LightingPopover';
+import UnderlayControls from './UnderlayControls';
 import { StudioButton } from './ui/StudioPrimitives';
 import { findDragCollisions } from '../utils/collisions';
 import { findNearestWallAnchor } from '../utils/architecture';
@@ -76,6 +78,9 @@ function Editor() {
     roomPaletteId,
     customWallColor,
     customFloorColor,
+    underlay,
+    underlayPanelOpen,
+    setUnderlayPanelOpen,
   } = useStore();
 
   const totalPrice = getTotalPrice();
@@ -304,6 +309,20 @@ function Editor() {
           </StudioButton>
 
           <StudioButton
+            active={underlayPanelOpen || Boolean(underlay?.visible)}
+            onClick={() => {
+              if (!underlayPanelOpen && viewMode === '3d') {
+                setViewMode('2d');
+              }
+              setUnderlayPanelOpen(!underlayPanelOpen);
+            }}
+            title="Upload PNG or BTI PDF floorplan underlay, calibrate scale, and trace rooms"
+          >
+            <FileImage className="h-3.5 w-3.5" />
+            <span>Plan</span>
+          </StudioButton>
+
+          <StudioButton
             variant={walkthroughMode || xrActive ? 'accent' : 'secondary'}
             onClick={() => {
               if (viewMode === '2d') setViewMode('3d');
@@ -341,6 +360,8 @@ function Editor() {
             />
           </Suspense>
         )}
+
+        {viewMode === '2d' && underlayPanelOpen && <UnderlayControls />}
 
         {walkthroughMode && viewMode === '3d' && (
           <>

@@ -29,6 +29,7 @@ const INSTANCABLE_FURNITURE = new Set([
 ]);
 
 function isInstancable(item) {
+  if (item.type === 'custom-model' || item.customModelId) return false;
   return item.isPrimitive
     ? INSTANCABLE_PRIMITIVES.has(item.type)
     : INSTANCABLE_FURNITURE.has(item.type);

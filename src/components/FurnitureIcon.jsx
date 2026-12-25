@@ -566,6 +566,28 @@ function FurnitureIcon({ type, color, size = 44, className = '' }) {
       );
       break;
 
+    case 'custom-model':
+      art = (
+        <>
+          <path d="M24 7 L39 14.5 V29.5 L24 37 L9 29.5 V14.5 Z" fill={light} {...stroke} />
+          <path d="M9 14.5 L24 22 L39 14.5 V29.5 L24 37 L9 29.5 Z" fill={base} fillOpacity="0.88" {...stroke} />
+          <path d="M9 14.5 L24 22 L39 14.5 M24 22 V37" fill="none" {...stroke} />
+          <rect x="13.5" y="34" width="21" height="10" rx="3" fill="#1e293b" />
+          <text
+            x="24"
+            y="40.8"
+            textAnchor="middle"
+            fill="#ffffff"
+            fontSize="6.5"
+            fontWeight="700"
+            fontFamily="system-ui, sans-serif"
+          >
+            3D
+          </text>
+        </>
+      );
+      break;
+
     case 'cube':
     default:
       art = (

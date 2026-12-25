@@ -17,7 +17,7 @@ import {
 //   height -> ceiling height in 3D
 // The original single-room project is simply one room at (0, 0).
 export const ROOM_LIMITS = Object.freeze({
-  minSide: 100,
+  minSide: 40,
   maxSide: 1500,
   minHeight: 150,
   maxHeight: 600,

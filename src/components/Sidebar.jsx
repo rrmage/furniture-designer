@@ -11,14 +11,18 @@ import {
   Octagon,
   Shapes,
   Square,
+  Trash2,
   Triangle,
+  Upload,
 } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import { FURNITURE_CATALOG } from '../utils/catalog';
 import { PRIMITIVES } from '../utils/primitives';
 import { getActiveRoom } from '../utils/rooms';
+import { formatBytes } from '../utils/idb';
 import FurnitureIcon from './FurnitureIcon';
 import PaletteSelector from './PaletteSelector';
+import ImportModelModal from './ImportModelModal';
 
 const getPrimitiveIcon = (type) => {
   switch (type) {
@@ -41,9 +45,33 @@ const getPrimitiveIcon = (type) => {
 };
 
 function Sidebar({ onCollapse }) {
-  const { addFurniture, addFurnitureToActiveRoom, addOpeningToActiveRoom, rooms, activeRoomId, editMode } = useStore();
+  const {
+    addFurniture,
+    addFurnitureToActiveRoom,
+    addOpeningToActiveRoom,
+    customModels,
+    addCustomModelToRoom,
+    removeCustomModel,
+    rooms,
+    activeRoomId,
+    editMode,
+  } = useStore();
   const activeRoom = getActiveRoom(rooms, activeRoomId) || rooms[0];
   const [openCategory, setOpenCategory] = useState(FURNITURE_CATALOG[0]?.category || '');
+  const [modelsOpen, setModelsOpen] = useState(true);
+  const [showImportModel, setShowImportModel] = useState(false);
+
+  const toCustomModelPayload = (model) => ({
+    type: 'custom-model',
+    customModelId: model.id,
+    name: model.name,
+    width: model.defaultWidth,
+    depth: model.defaultDepth,
+    height: model.defaultHeight,
+    price: model.price || 0,
+    color: '#cbd5e1',
+    useOriginalMaterial: true,
+  });
 
   const handleDragStart = (e, item) => {
     e.dataTransfer.effectAllowed = 'copy';
@@ -158,6 +186,92 @@ function Sidebar({ onCollapse }) {
           })}
         </div>
 
+        <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+            <button
+              type="button"
+              onClick={() => setModelsOpen((v) => !v)}
+              aria-expanded={modelsOpen}
+              className="flex flex-1 items-center gap-1.5 text-left text-xs font-semibold text-slate-900 hover:text-blue-700 transition-colors"
+            >
+              <Box className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+              <span className="truncate">Imported 3D Models</span>
+              {customModels.length > 0 && (
+                <span className="text-[11px] font-normal text-slate-400 tabular-nums">
+                  ({customModels.length})
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImportModel(true)}
+              title="Import .GLB or .GLTF 3D model"
+              className="inline-flex h-6 items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 text-[11px] font-medium text-slate-700 hover:border-slate-300 hover:bg-white hover:text-slate-900 transition-colors"
+            >
+              <Upload className="h-3 w-3" />
+              <span>.GLB</span>
+            </button>
+          </div>
+
+          {modelsOpen && (
+            <div className="border-t border-slate-100 bg-slate-50/50 p-2 space-y-1.5">
+              {customModels.length === 0 ? (
+                <p className="px-1 py-1.5 text-[11px] leading-snug text-slate-500">
+                  Import your own <span className="font-mono">.glb</span> or <span className="font-mono">.gltf</span> sofa, chair, or lamp models.
+                </p>
+              ) : (
+                customModels.map((model) => {
+                  const dragPayload = toCustomModelPayload(model);
+                  return (
+                    <div
+                      key={model.id}
+                      draggable
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => addCustomModelToRoom(model)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          addCustomModelToRoom(model);
+                        }
+                      }}
+                      onDragStart={(e) => handleDragStart(e, dragPayload)}
+                      className="group flex cursor-grab items-center gap-2.5 rounded-md border border-slate-200 bg-white p-2 transition-all hover:border-slate-300 hover:shadow-[0_1px_4px_rgba(15,23,42,0.06)] active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/35"
+                    >
+                      <div className="shrink-0 rounded bg-slate-50 p-1 border border-slate-100">
+                        <FurnitureIcon type="custom-model" color="#64748b" size={38} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
+                          {model.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                          {model.defaultWidth}×{model.defaultDepth}×{model.defaultHeight} cm
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono tabular-nums">
+                          {model.meshCount} {model.meshCount === 1 ? 'mesh' : 'meshes'} · {formatBytes(model.sizeBytes)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeCustomModel(model.id);
+                        }}
+                        title={`Delete ${model.name} from library`}
+                        aria-label={`Delete ${model.name}`}
+                        className="rounded p-1 text-slate-400 opacity-0 group-hover:opacity-100 hover:bg-red-50 hover:text-red-600 transition-all"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </section>
+
         {editMode && (
           <section className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
@@ -207,6 +321,11 @@ function Sidebar({ onCollapse }) {
           </ul>
         </div>
       </div>
+
+      <ImportModelModal
+        show={showImportModel}
+        onHide={() => setShowImportModel(false)}
+      />
     </aside>
   );
 }

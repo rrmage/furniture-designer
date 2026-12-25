@@ -3,14 +3,17 @@
 // Uses structured cloning (no JSON.stringify stalls or ~5 MB localStorage cap).
 
 export const IDB_DB_NAME = 'furniture-designer-db';
-const IDB_DB_VERSION = 1;
+const IDB_DB_VERSION = 2;
 
 export const IDB_STORES = Object.freeze({
   KV: 'kv',
   LAYOUTS: 'layouts',
   THUMBNAILS: 'thumbnails',
   TEXTURES: 'textures',
+  MODELS: 'models',
 });
+
+export const UNDERLAY_BLOB_KEY = 'furniture-designer-underlay-blob';
 
 let dbPromise = null;
 
@@ -46,6 +49,10 @@ export const openDatabase = () => {
       if (!db.objectStoreNames.contains(IDB_STORES.TEXTURES)) {
         const texturesStore = db.createObjectStore(IDB_STORES.TEXTURES, { keyPath: 'id' });
         texturesStore.createIndex('createdAt', 'createdAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(IDB_STORES.MODELS)) {
+        const modelsStore = db.createObjectStore(IDB_STORES.MODELS, { keyPath: 'id' });
+        modelsStore.createIndex('createdAt', 'createdAt', { unique: false });
       }
     };
 
@@ -270,3 +277,67 @@ export const getStorageEstimate = async () => {
     return null;
   }
 };
+
+/**
+ * Store a custom 3D GLB model record (with binary Blob) in IndexedDB.
+ */
+export const putModelRecord = async (entry) => {
+  if (!entry || typeof entry.id !== 'string' || !(entry.blob instanceof Blob)) return;
+  const record = {
+    id: entry.id,
+    name: typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : 'Custom 3D Model',
+    defaultWidth: Math.max(5, Math.round(Number(entry.defaultWidth) || 80)),
+    defaultDepth: Math.max(5, Math.round(Number(entry.defaultDepth) || 80)),
+    defaultHeight: Math.max(5, Math.round(Number(entry.defaultHeight) || 80)),
+    price: Math.max(0, Number(entry.price) || 0),
+    meshCount: Math.max(1, Number(entry.meshCount) || 1),
+    sizeBytes: Number(entry.sizeBytes) || entry.blob.size || 0,
+    createdAt: Number(entry.createdAt) || Date.now(),
+    blob: entry.blob,
+  };
+  await idbPut(IDB_STORES.MODELS, record);
+};
+
+export const deleteModelRecord = async (id) => {
+  if (!id) return;
+  await idbDelete(IDB_STORES.MODELS, id);
+};
+
+export const getAllModelEntries = async () => {
+  const records = await idbGetAll(IDB_STORES.MODELS);
+  if (!Array.isArray(records) || records.length === 0) return [];
+  return records
+    .filter((r) => r && typeof r.id === 'string' && r.blob instanceof Blob)
+    .map((r) => ({
+      id: r.id,
+      name: r.name || 'Custom 3D Model',
+      defaultWidth: Math.max(5, Math.round(Number(r.defaultWidth) || 80)),
+      defaultDepth: Math.max(5, Math.round(Number(r.defaultDepth) || 80)),
+      defaultHeight: Math.max(5, Math.round(Number(r.defaultHeight) || 80)),
+      price: Math.max(0, Number(r.price) || 0),
+      meshCount: Math.max(1, Number(r.meshCount) || 1),
+      sizeBytes: Number(r.sizeBytes) || r.blob.size || 0,
+      createdAt: Number(r.createdAt) || 0,
+      blob: r.blob,
+    }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+};
+
+export const putUnderlayBlob = async (blobOrDataUrl) => {
+  const blob = blobOrDataUrl instanceof Blob ? blobOrDataUrl : dataUrlToBlob(blobOrDataUrl);
+  if (!blob) return;
+  await idbPut(IDB_STORES.KV, blob, UNDERLAY_BLOB_KEY);
+};
+
+export const getUnderlayDataUrl = async () => {
+  const stored = await idbGet(IDB_STORES.KV, UNDERLAY_BLOB_KEY);
+  if (!stored) return null;
+  if (typeof stored === 'string') return stored;
+  if (stored instanceof Blob) return blobToDataUrl(stored);
+  return null;
+};
+
+export const deleteUnderlayBlob = async () => {
+  await idbDelete(IDB_STORES.KV, UNDERLAY_BLOB_KEY);
+};
+

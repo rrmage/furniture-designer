@@ -3,21 +3,36 @@ import { persist } from 'zustand/middleware'
 import { normalizeRotation } from '../utils/rotation'
 import {
   IDB_STORES,
+  deleteModelRecord,
   deleteTextureRecord,
+  deleteUnderlayBlob,
+  getAllModelEntries,
   getAllTextureEntries,
+  getUnderlayDataUrl,
   idbDelete,
   idbGet,
   idbPut,
   isIndexedDBAvailable,
+  putModelRecord,
   putTextureRecord,
+  putUnderlayBlob,
   syncTextureRecords,
 } from '../utils/idb'
+import { disposeCachedModel } from '../utils/customModels'
+import {
+  UNDERLAY_PDF_BLOB_KEY,
+  computeCalibratedUnderlay,
+  createInitialUnderlayMeta,
+  normalizeUnderlayMeta,
+  renderPdfUnderlayPage,
+} from '../utils/underlay'
 import {
   clampItemToRooms,
   clampRulerMeasurementsToRooms,
   findRoomPlacement,
   getActiveRoom,
   getRoomNameForDimensions,
+  getRoomsBounds,
   getUniqueRoomName,
   isItemInsideRooms,
   normalizeRoom,
@@ -164,11 +179,16 @@ function createProjectIDBStorage() {
           }
         }
 
-        if (textures === null) {
-          textures = await getAllTextureEntries();
-        }
+        const [loadedTextures, loadedModels, loadedUnderlayDataUrl] = await Promise.all([
+          textures === null ? getAllTextureEntries() : Promise.resolve(textures),
+          getAllModelEntries().catch(() => []),
+          getUnderlayDataUrl().catch(() => null),
+        ]);
+        textures = loadedTextures;
 
-        if (!stored && textures.length === 0) return null;
+        if (!stored && textures.length === 0 && loadedModels.length === 0 && !loadedUnderlayDataUrl) {
+          return null;
+        }
 
         const base = stored && typeof stored === 'object' ? stored : { state: {}, version: 0 };
         return {
@@ -176,6 +196,8 @@ function createProjectIDBStorage() {
           state: {
             ...(base.state && typeof base.state === 'object' ? base.state : {}),
             customTextures: textures,
+            customModels: loadedModels,
+            underlayDataUrl: loadedUnderlayDataUrl,
           },
         };
       } catch (err) {
@@ -189,8 +211,10 @@ function createProjectIDBStorage() {
       const safeState = value?.state && typeof value.state === 'object'
         ? { ...value.state }
         : value?.state;
-      if (safeState && 'customTextures' in safeState) {
+      if (safeState) {
         delete safeState.customTextures;
+        delete safeState.customModels;
+        delete safeState.underlayDataUrl;
       }
       const nextValue = value && typeof value === 'object'
         ? { ...value, state: safeState }
@@ -510,6 +534,12 @@ export const useStore = create(
       floorTextureRepeat: 3, // Tiling scale for room floor texture (1 - 8)
       wallTextureRepeat: 2, // Tiling scale for room wall texture (1 - 6)
       customTextures: [], // User-uploaded patterns: [{ id, name, dataUrl, createdAt }]
+      customModels: [], // Imported GLB 3D models: [{ id, name, defaultWidth, defaultDepth, defaultHeight, price, meshCount, sizeBytes, createdAt, blob }]
+      underlay: null, // Floorplan underlay metadata (PNG / PDF BTI)
+      underlayDataUrl: null, // Rendered image data URL hydrated from IndexedDB Blob
+      underlayTool: 'none', // 'none' | 'move' | 'calibrate' | 'trace-room'
+      underlayPanelOpen: false, // Floating 2D underlay controls visibility
+      underlayCalibrationPoints: null, // { p1, p2 } temporary world points during scale calibration
       editMode: false, // Edit mode for dragging/transforming items
       measureMode: false, // Ruler / furniture distance mode (2D only)
 
@@ -710,6 +740,7 @@ export const useStore = create(
               viewMode: '3d',
               editMode: false,
               measureMode: false,
+              underlayTool: 'none',
               selectedId: null,
               selectedIds: [],
               selectedOpeningId: null,
@@ -974,20 +1005,238 @@ export const useStore = create(
         }
       },
 
-      // Edit mode and measure mode are mutually exclusive.
-      setEditMode: (enabled) => set((state) => ({
+      // ---- Custom 3D models (.GLB / .GLTF) ----
+      addCustomModel: ({ name, blob, defaultWidth, defaultDepth, defaultHeight, price, meshCount, sizeBytes }) => {
+        if (!(blob instanceof Blob)) return null;
+        const entry = {
+          id: `model-${generateId()}`,
+          name: (typeof name === 'string' && name.trim() ? name.trim() : 'Custom 3D Model').slice(0, 40),
+          defaultWidth: Math.max(5, Math.min(1200, Math.round(Number(defaultWidth) || 80))),
+          defaultDepth: Math.max(5, Math.min(1200, Math.round(Number(defaultDepth) || 80))),
+          defaultHeight: Math.max(5, Math.min(1200, Math.round(Number(defaultHeight) || 80))),
+          price: Math.max(0, Number(price) || 0),
+          meshCount: Math.max(1, Number(meshCount) || 1),
+          sizeBytes: Number(sizeBytes) || blob.size || 0,
+          createdAt: Date.now(),
+          blob,
+        };
+        set((state) => ({
+          customModels: [entry, ...state.customModels].slice(0, 60),
+        }));
+        if (isIndexedDBAvailable()) {
+          putModelRecord(entry).catch((err) => {
+            console.warn('Failed to persist custom 3D model in IndexedDB:', err);
+          });
+        }
+        return entry;
+      },
+
+      removeCustomModel: (id) => {
+        disposeCachedModel(id);
+        set((state) => ({
+          customModels: state.customModels.filter((m) => m.id !== id),
+        }));
+        if (isIndexedDBAvailable()) {
+          deleteModelRecord(id).catch((err) => {
+            console.warn('Failed to delete custom 3D model from IndexedDB:', err);
+          });
+        }
+      },
+
+      addCustomModelToRoom: (modelOrId) => {
+        const state = get();
+        const entry = typeof modelOrId === 'string'
+          ? state.customModels.find((m) => m.id === modelOrId)
+          : modelOrId;
+        if (!entry) return;
+        state.addFurnitureToActiveRoom({
+          type: 'custom-model',
+          customModelId: entry.id,
+          name: entry.name,
+          width: entry.defaultWidth,
+          depth: entry.defaultDepth,
+          height: entry.defaultHeight,
+          price: entry.price || 0,
+          color: '#cbd5e1',
+          useOriginalMaterial: true,
+        });
+      },
+
+      // ---- Floorplan Underlay (PNG / PDF BTI) & Scale Calibration ----
+      setUnderlayPanelOpen: (open) => set((state) => ({
+        underlayPanelOpen: Boolean(open),
+        ...(open ? {} : { underlayTool: 'none', underlayCalibrationPoints: null }),
+      })),
+
+      setUnderlayTool: (tool) => set(() => {
+        const nextTool = ['none', 'move', 'calibrate', 'trace-room'].includes(tool) ? tool : 'none';
+        if (nextTool === 'none') {
+          return { underlayTool: 'none', underlayCalibrationPoints: null };
+        }
+        return {
+          underlayTool: nextTool,
+          viewMode: '2d',
+          measureMode: false,
+          walkthroughMode: false,
+          editMode: false,
+          selectedId: null,
+          selectedIds: [],
+          selectedOpeningId: null,
+          ...(nextTool !== 'calibrate' ? { underlayCalibrationPoints: null } : {}),
+        };
+      }),
+
+      setUnderlayCalibrationPoints: (points) => set({ underlayCalibrationPoints: points }),
+
+      setUnderlayImage: ({ dataUrl, blob, pdfBlob, naturalWidth, naturalHeight, fileName, fileType, pageNumber, pageCount }) => {
+        if (!dataUrl || typeof dataUrl !== 'string') return;
+        const state = get();
+        const roomsBounds = getRoomsBounds(state.rooms);
+        const meta = createInitialUnderlayMeta(
+          { naturalWidth, naturalHeight, fileName, fileType, pageNumber, pageCount },
+          roomsBounds
+        );
+        set({
+          underlay: meta,
+          underlayDataUrl: dataUrl,
+          underlayPanelOpen: true,
+          underlayTool: 'calibrate',
+          underlayCalibrationPoints: null,
+          viewMode: '2d',
+          measureMode: false,
+          walkthroughMode: false,
+          editMode: false,
+        });
+        if (isIndexedDBAvailable()) {
+          putUnderlayBlob(blob || dataUrl).catch((err) => {
+            console.warn('Failed to store underlay image in IndexedDB:', err);
+          });
+          if (pdfBlob instanceof Blob) {
+            idbPut(IDB_STORES.KV, pdfBlob, UNDERLAY_PDF_BLOB_KEY).catch(() => {});
+          } else {
+            idbDelete(IDB_STORES.KV, UNDERLAY_PDF_BLOB_KEY).catch(() => {});
+          }
+        }
+      },
+
+      setUnderlayPdfPage: async (requestedPage) => {
+        const state = get();
+        if (!state.underlay || state.underlay.fileType !== 'pdf') return;
+        const pdfBlob = isIndexedDBAvailable()
+          ? await idbGet(IDB_STORES.KV, UNDERLAY_PDF_BLOB_KEY)
+          : null;
+        if (!(pdfBlob instanceof Blob)) {
+          throw new Error('Original PDF source is unavailable. Please upload the PDF again to switch pages.');
+        }
+        const rendered = await renderPdfUnderlayPage(pdfBlob, requestedPage, state.underlay.fileName);
+        const cur = get().underlay;
+        if (!cur) return;
+        const prevCx = cur.x + cur.widthCm / 2;
+        const prevCy = cur.y + cur.heightCm / 2;
+        const nextAspect = rendered.naturalWidth / Math.max(1, rendered.naturalHeight);
+        const nextHeightCm = cur.widthCm / Math.max(0.05, nextAspect);
+        const nextMeta = normalizeUnderlayMeta({
+          ...cur,
+          heightCm: Math.round(nextHeightCm * 10) / 10,
+          y: Math.round((prevCy - nextHeightCm / 2) * 10) / 10,
+          x: Math.round((prevCx - cur.widthCm / 2) * 10) / 10,
+          naturalWidth: rendered.naturalWidth,
+          naturalHeight: rendered.naturalHeight,
+          pageNumber: rendered.pageNumber,
+          pageCount: rendered.pageCount,
+        });
+        set({
+          underlay: nextMeta,
+          underlayDataUrl: rendered.dataUrl,
+          underlayCalibrationPoints: null,
+        });
+        if (isIndexedDBAvailable()) {
+          putUnderlayBlob(rendered.blob || rendered.dataUrl).catch(() => {});
+        }
+      },
+
+      updateUnderlay: (patch) => set((state) => {
+        if (!state.underlay || !patch || typeof patch !== 'object') return state;
+        const next = normalizeUnderlayMeta({ ...state.underlay, ...patch });
+        return next ? { underlay: next } : state;
+      }),
+
+      calibrateUnderlayScale: (realDistanceCm) => {
+        const state = get();
+        const pts = state.underlayCalibrationPoints;
+        if (!state.underlay || !pts?.p1 || !pts?.p2) return false;
+        const next = computeCalibratedUnderlay(state.underlay, pts.p1, pts.p2, realDistanceCm);
+        if (!next) return false;
+        set({
+          underlay: next,
+          underlayCalibrationPoints: null,
+          underlayTool: 'trace-room',
+        });
+        return true;
+      },
+
+      clearUnderlay: () => {
+        set({
+          underlay: null,
+          underlayDataUrl: null,
+          underlayTool: 'none',
+          underlayCalibrationPoints: null,
+        });
+        if (isIndexedDBAvailable()) {
+          deleteUnderlayBlob().catch(() => {});
+          idbDelete(IDB_STORES.KV, UNDERLAY_PDF_BLOB_KEY).catch(() => {});
+        }
+      },
+
+      addTracedRoom: (rect, options = {}) => set((state) => {
+        if (!rect || typeof rect !== 'object') return state;
+        const active = getActiveRoom(state.rooms, state.activeRoomId);
+        const height = Number(options.height) || active?.height || 270;
+        const presetName = getRoomNameForDimensions(rect.width, rect.depth, height);
+        const requestedName =
+          typeof options.name === 'string' && options.name.trim()
+            ? options.name.trim()
+            : (presetName === 'Custom Room' ? `Room ${state.rooms.length + 1}` : presetName);
+        const name = getUniqueRoomName(requestedName, state.rooms);
+        const room = normalizeRoom({
+          id: `room-${generateId()}`,
+          name,
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          depth: rect.depth,
+          height,
+        }, state.rooms.length);
+
+        const nextDoc = {
+          ...createDocSnapshot(state),
+          rooms: [...state.rooms, room],
+        };
+        const entry = buildHistoryEntry(
+          HISTORY_ACTIONS.ADD_ROOM,
+          '🏠',
+          `Traced ${room.name} (${room.width} × ${room.depth} cm)`,
+          { room }
+        );
+        return commitDocEdit(state, nextDoc, entry, { activeRoomId: room.id });
+      }),
+
+      // Edit mode and measure/underlay tools are mutually exclusive.
+      setEditMode: (enabled) => set(() => ({
         editMode: enabled,
-        ...(enabled ? { measureMode: false, walkthroughMode: false } : {}),
+        ...(enabled ? { measureMode: false, walkthroughMode: false, underlayTool: 'none', underlayCalibrationPoints: null } : {}),
       })),
 
       // Measuring happens on the 2D floor plan, so enabling it switches to 2D.
-      setMeasureMode: (enabled) => set((state) => (
+      setMeasureMode: (enabled) => set(() => (
         enabled
           ? {
               measureMode: true,
               viewMode: '2d',
               editMode: false,
               walkthroughMode: false,
+              underlayTool: 'none',
+              underlayCalibrationPoints: null,
               selectedId: null,
               selectedIds: [],
               selectedOpeningId: null,
@@ -1607,8 +1856,9 @@ export const useStore = create(
 
       setViewMode: (mode) => set((state) => ({
         viewMode: mode,
-        // The ruler works on the 2D floor plan only.
+        // Ruler & 2D underlay tools apply on the 2D floor plan only.
         measureMode: mode === '3d' ? false : state.measureMode,
+        underlayTool: mode === '3d' ? 'none' : state.underlayTool,
         walkthroughMode: mode === '2d' ? false : state.walkthroughMode,
       })),
 
@@ -2020,6 +2270,7 @@ export const useStore = create(
         floorTextureRepeat: state.floorTextureRepeat,
         wallTextureRepeat: state.wallTextureRepeat,
         showDimensions: state.showDimensions,
+        underlay: state.underlay,
         historyBase: state.historyBase,
         historyEntries: state.historyEntries,
       }),
@@ -2128,6 +2379,15 @@ export const useStore = create(
                 .filter((t) => t && typeof t.id === 'string' && typeof t.dataUrl === 'string')
                 .slice(0, 100)
             : [],
+          customModels: Array.isArray(persisted.customModels)
+            ? persisted.customModels.filter((m) => m && typeof m.id === 'string' && m.blob instanceof Blob)
+            : [],
+          underlayDataUrl: typeof persisted.underlayDataUrl === 'string'
+            ? persisted.underlayDataUrl
+            : null,
+          underlay: persisted.underlayDataUrl
+            ? normalizeUnderlayMeta(persisted.underlay)
+            : null,
           floorTextureId: typeof persisted.floorTextureId === 'string' && (
             FLOOR_TEXTURES.some((t) => t.id === persisted.floorTextureId) ||
             (persisted.floorTextureId.startsWith('custom:') &&

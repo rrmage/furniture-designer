@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Edges, Environment, Grid, Lightformer, OrbitControls, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
@@ -21,6 +21,77 @@ import {
   computeWallCutPieces,
 } from '../utils/architecture';
 import { createArchSpandrelsGeometry, createCutBoxGeometry } from '../utils/wallGeometry';
+
+function UnderlayFloorMesh({ underlay, dataUrl }) {
+  const [texture, setTexture] = useState(null);
+
+  useEffect(() => {
+    if (!dataUrl || !underlay?.visible || !underlay?.showIn3D) {
+      setTexture((prev) => {
+        prev?.dispose?.();
+        return null;
+      });
+      return undefined;
+    }
+
+    let cancelled = false;
+    let loadedTex = null;
+    const loader = new THREE.TextureLoader();
+    loader.load(
+      dataUrl,
+      (tex) => {
+        if (cancelled) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        tex.needsUpdate = true;
+        loadedTex = tex;
+        setTexture((prev) => {
+          if (prev && prev !== tex) prev.dispose?.();
+          return tex;
+        });
+      },
+      undefined,
+      () => {
+        if (!cancelled) setTexture(null);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      if (loadedTex) loadedTex.dispose?.();
+    };
+  }, [dataUrl, underlay?.visible, underlay?.showIn3D]);
+
+  if (!texture || !underlay?.visible || !underlay?.showIn3D) return null;
+
+  const cx = underlay.x + underlay.widthCm / 2;
+  const cz = underlay.y + underlay.heightCm / 2;
+  const rotRad = THREE.MathUtils.degToRad(underlay.rotationDeg || 0);
+
+  return (
+    <group
+      name="floorplan-underlay-3d"
+      position={[cx, 0.06, cz]}
+      rotation={[0, -rotRad, 0]}
+      userData={{ excludeFromExport: true }}
+    >
+      <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+        <planeGeometry args={[underlay.widthCm, underlay.heightCm]} />
+        <meshBasicMaterial
+          map={texture}
+          transparent
+          opacity={Math.min(0.85, (underlay.opacity ?? 0.48) * 0.9)}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-1}
+        />
+      </mesh>
+    </group>
+  );
+}
 
 function WallCutMesh({
   seg,
@@ -857,6 +928,8 @@ function Scene3D({
     floorTextureRepeat,
     wallTextureRepeat,
     customTextures,
+    underlay,
+    underlayDataUrl,
   } = useStore();
 
   const exportRootRef = useRef(null);
@@ -986,6 +1059,8 @@ function Scene3D({
           roughness={isRealistic ? 0.92 : 1}
         />
       </mesh>
+
+      <UnderlayFloorMesh underlay={underlay} dataUrl={underlayDataUrl} />
 
       {/* Exportable 3D layout (rooms + walls + openings + baseboards + furniture) */}
       <group ref={exportRootRef} name="exportable-room-layout">

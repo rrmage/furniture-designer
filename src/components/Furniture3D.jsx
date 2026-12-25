@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Edges, Html, Line } from '@react-three/drei';
+import * as THREE from 'three';
 import { useStore } from '../store/useStore';
+import { loadCustomModelTemplate } from '../utils/customModels';
 import { rotationToRadians } from '../utils/rotation';
 import {
   getCustomTexture,
@@ -229,6 +231,174 @@ function SolidPartitionMesh({
           <meshStandardMaterial color={surface.baseboardColor || '#e2ddd3'} roughness={0.62} />
         </mesh>
       ))}
+    </group>
+  );
+}
+
+function CustomModelMesh({
+  item,
+  isRealistic,
+  isColliding,
+  hovered,
+  isSelected,
+  baseColor,
+  patternMap,
+  bumpMap,
+  bumpScale,
+  onPointerDown,
+}) {
+  const customModels = useStore((s) => s.customModels);
+  const modelEntry = useMemo(
+    () => customModels.find((m) => m.id === item.customModelId) || null,
+    [customModels, item.customModelId]
+  );
+
+  const [template, setTemplate] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!modelEntry) {
+      setTemplate(null);
+      setLoadFailed(true);
+      return undefined;
+    }
+    setLoadFailed(false);
+    loadCustomModelTemplate(modelEntry)
+      .then((res) => {
+        if (!cancelled) setTemplate(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTemplate(null);
+          setLoadFailed(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modelEntry]);
+
+  const clonedScene = useMemo(() => {
+    if (!template?.scene) return null;
+    const copy = template.scene.clone(true);
+    copy.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.userData.__origMaterial = obj.material;
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    return copy;
+  }, [template]);
+
+  const useOriginal = item.useOriginalMaterial !== false;
+
+  useEffect(() => {
+    if (!clonedScene) return undefined;
+    const createdMaterials = [];
+    const needsOverride = !useOriginal || hovered || isColliding || isSelected;
+
+    if (!needsOverride) {
+      clonedScene.traverse((obj) => {
+        if (obj.isMesh && obj.userData.__origMaterial) {
+          obj.material = obj.userData.__origMaterial;
+        }
+      });
+      return undefined;
+    }
+
+    if (useOriginal && !hovered && !isColliding && isSelected) {
+      clonedScene.traverse((obj) => {
+        if (!obj.isMesh || !obj.userData.__origMaterial) return;
+        const orig = obj.userData.__origMaterial;
+        const cloneMat = (m) => {
+          const c = m.clone();
+          c.transparent = true;
+          c.opacity = Math.min(m.opacity ?? 1, 0.92);
+          createdMaterials.push(c);
+          return c;
+        };
+        obj.material = Array.isArray(orig) ? orig.map(cloneMat) : cloneMat(orig);
+      });
+      return () => {
+        createdMaterials.forEach((m) => m.dispose?.());
+      };
+    }
+
+    const overrideMat = new THREE.MeshStandardMaterial({
+      color: baseColor || '#cbd5e1',
+      map: (!useOriginal && patternMap) ? patternMap : null,
+      bumpMap: (!useOriginal && bumpMap) ? bumpMap : null,
+      bumpScale: (!useOriginal && bumpMap) ? bumpScale : 0,
+      emissive: new THREE.Color(isColliding ? '#7a1220' : hovered ? '#4d3a00' : '#000000'),
+      emissiveIntensity: isColliding ? 0.6 : hovered ? 0.25 : 0,
+      roughness: isRealistic ? (item.roughness !== undefined ? item.roughness : 0.48) : 0.86,
+      metalness: isRealistic ? (item.metalness !== undefined ? item.metalness : 0.05) : 0.04,
+      transparent: Boolean(item.transparent || isSelected),
+      opacity: isSelected ? 0.9 : (item.opacity || 1),
+    });
+    createdMaterials.push(overrideMat);
+
+    clonedScene.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.material = overrideMat;
+      }
+    });
+
+    return () => {
+      createdMaterials.forEach((m) => m.dispose?.());
+    };
+  }, [
+    clonedScene,
+    useOriginal,
+    hovered,
+    isColliding,
+    isSelected,
+    baseColor,
+    patternMap,
+    bumpMap,
+    bumpScale,
+    isRealistic,
+    item.roughness,
+    item.metalness,
+    item.transparent,
+    item.opacity,
+  ]);
+
+  if (!clonedScene || !template) {
+    return (
+      <group position={[0, item.height / 2, 0]}>
+        <mesh onPointerDown={onPointerDown} castShadow receiveShadow>
+          <boxGeometry args={[item.width, item.height, item.depth]} />
+          <meshStandardMaterial
+            color={loadFailed ? '#94a3b8' : '#cbd5e1'}
+            roughness={0.8}
+            transparent
+            opacity={0.72}
+          />
+        </mesh>
+        <Edges>
+          <boxGeometry args={[item.width, item.height, item.depth]} />
+        </Edges>
+      </group>
+    );
+  }
+
+  const { rawSize, rawMin } = template;
+  const sx = item.width / Math.max(0.001, rawSize.x);
+  const sy = item.height / Math.max(0.001, rawSize.y);
+  const sz = item.depth / Math.max(0.001, rawSize.z);
+  const cx = rawMin.x + rawSize.x / 2;
+  const cz = rawMin.z + rawSize.z / 2;
+
+  return (
+    <group
+      position={[-cx * sx, -rawMin.y * sy, -cz * sz]}
+      scale={[sx, sy, sz]}
+      onPointerDown={onPointerDown}
+    >
+      <primitive object={clonedScene} />
     </group>
   );
 }
@@ -1447,6 +1617,7 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
   };
 
   const isPartition = isPartitionItem(item);
+  const isCustomModel = item.type === 'custom-model' || Boolean(item.customModelId);
 
   return (
     <group
@@ -1459,7 +1630,24 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
       userData={{ isFurniture: true, itemId: item.id }}
     >
       <group ref={groupRef}>
-        {item.isPrimitive ? renderPrimitive() : (renderMode === 'schematic' ? renderSchematic() : renderRealistic())}
+        {isCustomModel ? (
+          <CustomModelMesh
+            item={item}
+            isRealistic={isRealistic}
+            isColliding={isColliding}
+            hovered={hovered}
+            isSelected={isSelected}
+            baseColor={baseColor}
+            patternMap={patternMap}
+            bumpMap={bumpMap}
+            bumpScale={bumpScale}
+            onPointerDown={handlePointerDown}
+          />
+        ) : item.isPrimitive ? (
+          renderPrimitive()
+        ) : (
+          renderMode === 'schematic' ? renderSchematic() : renderRealistic()
+        )}
       </group>
 
       {/* Collision warning: red footprint pad + wireframe while overlapping */}
