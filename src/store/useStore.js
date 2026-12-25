@@ -296,6 +296,10 @@ export const useStore = create(
       renderMode: 'schematic', // 'schematic' or 'realistic'
       lightingMode: 'day', // 'day' or 'evening'
       shadowsEnabled: true, // Soft ambient & directional shadows
+      snapToGrid: false, // Snap dragged/dropped furniture to grid lines
+      gridSize: 10, // Grid cell spacing in centimetres
+      walkthroughMode: false, // First-person eye-level VR walkthrough inside rooms
+      eyeHeight: 165, // Camera height in cm (120 seated, 165 standing)
       editMode: false, // Edit mode for dragging/transforming items
       measureMode: false, // Ruler / furniture distance mode (2D only)
 
@@ -420,10 +424,37 @@ export const useStore = create(
 
       setShadowsEnabled: (enabled) => set({ shadowsEnabled: Boolean(enabled) }),
 
+      setSnapToGrid: (enabled) => set({ snapToGrid: Boolean(enabled) }),
+
+      setGridSize: (size) => {
+        const next = Math.round(Number(size));
+        if (!Number.isFinite(next)) return;
+        set({ gridSize: Math.max(1, Math.min(100, next)) });
+      },
+
+      setWalkthroughMode: (enabled) => set((state) => (
+        enabled
+          ? {
+              walkthroughMode: true,
+              viewMode: '3d',
+              editMode: false,
+              measureMode: false,
+              selectedId: null,
+              selectedIds: [],
+            }
+          : { walkthroughMode: false }
+      )),
+
+      setEyeHeight: (height) => {
+        const next = Math.round(Number(height));
+        if (!Number.isFinite(next)) return;
+        set({ eyeHeight: Math.max(80, Math.min(220, next)) });
+      },
+
       // Edit mode and measure mode are mutually exclusive.
       setEditMode: (enabled) => set((state) => ({
         editMode: enabled,
-        ...(enabled ? { measureMode: false } : {}),
+        ...(enabled ? { measureMode: false, walkthroughMode: false } : {}),
       })),
 
       // Measuring happens on the 2D floor plan, so enabling it switches to 2D.
@@ -433,6 +464,7 @@ export const useStore = create(
               measureMode: true,
               viewMode: '2d',
               editMode: false,
+              walkthroughMode: false,
               selectedId: null,
               selectedIds: [],
             }
@@ -767,6 +799,7 @@ export const useStore = create(
         viewMode: mode,
         // The ruler works on the 2D floor plan only.
         measureMode: mode === '3d' ? false : state.measureMode,
+        walkthroughMode: mode === '2d' ? false : state.walkthroughMode,
       })),
 
       getTotalPrice: () => {
@@ -1174,6 +1207,10 @@ export const useStore = create(
           renderMode: current.renderMode,
           lightingMode: current.lightingMode,
           shadowsEnabled: current.shadowsEnabled,
+          snapToGrid: current.snapToGrid,
+          gridSize: current.gridSize,
+          walkthroughMode: false,
+          eyeHeight: current.eyeHeight,
           editMode: current.editMode,
           measureMode: current.measureMode,
         }

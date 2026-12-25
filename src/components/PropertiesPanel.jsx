@@ -11,7 +11,7 @@ function PropertiesPanel({ onCollapse }) {
     selectedId, selectedIds, rooms,
     updateFurniture, updateFurniturePrice, removeFurniture, getSelectedFurniture,
     moveFurniture, rotateFurniture, groupSelected, ungroupSelected, editMode,
-    measureMode,
+    measureMode, snapToGrid, setSnapToGrid, gridSize, setGridSize,
   } = useStore();
   const selectedItem = getSelectedFurniture();
   const bounds = getRoomsBounds(rooms);
@@ -41,7 +41,37 @@ function PropertiesPanel({ onCollapse }) {
     return (
       <div className="properties-panel">
         {header}
-        <div className="text-muted text-center mt-5">
+        <Card className="mb-3">
+          <Card.Header className="fw-bold">⊞ Grid &amp; Alignment Settings</Card.Header>
+          <Card.Body>
+            <Form.Check
+              type="switch"
+              id="settings-snap-to-grid"
+              label="Snap to grid"
+              checked={snapToGrid}
+              onChange={(e) => setSnapToGrid(e.target.checked)}
+              className="mb-3"
+            />
+            <Form.Group controlId="settings-grid-size">
+              <Form.Label className="small fw-semibold mb-1">Grid spacing (cm)</Form.Label>
+              <Form.Select
+                size="sm"
+                value={gridSize}
+                onChange={(e) => setGridSize(Number(e.target.value))}
+              >
+                <option value={5}>5 cm (Fine)</option>
+                <option value={10}>10 cm (Default)</option>
+                <option value={20}>20 cm</option>
+                <option value={25}>25 cm</option>
+                <option value={50}>50 cm (Coarse)</option>
+              </Form.Select>
+              <Form.Text className="text-muted d-block mt-2">
+                Aligns dragged and dropped items to {gridSize} cm increments in both 2D and 3D views.
+              </Form.Text>
+            </Form.Group>
+          </Card.Body>
+        </Card>
+        <div className="text-muted text-center mt-4 small">
           <p>Select a furniture item to edit its properties</p>
         </div>
       </div>
@@ -121,6 +151,7 @@ function PropertiesPanel({ onCollapse }) {
             <Form.Label>Position X (cm)</Form.Label>
             <Form.Control
               type="number"
+              step={snapToGrid ? gridSize : 1}
               value={selectedItem.x}
               onChange={(e) => handlePositionChange('x', e.target.value)}
             />
@@ -130,10 +161,24 @@ function PropertiesPanel({ onCollapse }) {
             <Form.Label>Position Y (cm)</Form.Label>
             <Form.Control
               type="number"
+              step={snapToGrid ? gridSize : 1}
               value={selectedItem.y}
               onChange={(e) => handlePositionChange('y', e.target.value)}
             />
           </Form.Group>
+
+          <Button
+            variant="outline-primary"
+            size="sm"
+            className="w-100"
+            onClick={() => moveFurniture(
+              selectedId,
+              Math.round(selectedItem.x / gridSize) * gridSize,
+              Math.round(selectedItem.y / gridSize) * gridSize
+            )}
+          >
+            ⊞ Snap to {gridSize} cm Grid
+          </Button>
         </Card.Body>
       </Card>
 

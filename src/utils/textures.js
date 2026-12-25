@@ -413,6 +413,209 @@ export function getMaterialMap(materialName) {
   return texture;
 }
 
+const bumpCache = new Map();
+
+export function getMaterialBumpMap(materialName) {
+  if (!materialName) return null;
+  if (bumpCache.has(materialName)) return bumpCache.get(materialName);
+
+  const textureDef = TEXTURES.find(t => t.name === materialName);
+  if (!textureDef || textureDef.pattern === 'glass') return null;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const rand = mulberry32(hashString(`${textureDef.name}:bump`));
+
+  const painter = PAINTERS[textureDef.pattern] || drawSmooth;
+  painter(ctx, size, rand);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(2, 2);
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+
+  bumpCache.set(materialName, texture);
+  return texture;
+}
+
+export function getMaterialBumpScale(materialName) {
+  const textureDef = TEXTURES.find(t => t.name === materialName);
+  if (!textureDef) return 0;
+  switch (textureDef.pattern) {
+    case 'wood':
+    case 'fabric':
+    case 'leather':
+      return 1.2;
+    case 'concrete':
+    case 'granite':
+      return 0.75;
+    case 'brushed':
+    case 'metal':
+      return 0.35;
+    case 'marble':
+    case 'polished':
+      return 0.2;
+    case 'glass':
+      return 0;
+    default:
+      return 0.25;
+  }
+}
+
+const floorTextureCache = new Map();
+
+function drawHardwoodFloor(colorCtx, bumpCtx, size, rand, evening) {
+  const plankRows = 8;
+  const rowH = size / plankRows;
+
+  colorCtx.fillStyle = evening ? '#a88c6d' : '#c9ae8e';
+  colorCtx.fillRect(0, 0, size, size);
+  bumpCtx.fillStyle = '#d8d8d8';
+  bumpCtx.fillRect(0, 0, size, size);
+
+  for (let row = 0; row < plankRows; row += 1) {
+    const y = row * rowH;
+    const offset = ((row % 2) * 0.5 + (rand() - 0.5) * 0.16) * size;
+    const joints = [0, (size * 0.5 + offset) % size, size].sort((a, b) => a - b);
+
+    for (let j = 0; j < joints.length - 1; j += 1) {
+      const x0 = joints[j];
+      const w = joints[j + 1] - x0;
+      const shade = (rand() - 0.5) * 26;
+      const baseR = evening ? 166 : 198;
+      const baseG = evening ? 136 : 168;
+      const baseB = evening ? 105 : 132;
+      colorCtx.fillStyle = `rgb(${Math.round(baseR + shade)}, ${Math.round(baseG + shade * 0.85)}, ${Math.round(baseB + shade * 0.7)})`;
+      colorCtx.fillRect(x0, y, w, rowH);
+
+      const bVal = Math.round(205 + (rand() - 0.5) * 26);
+      bumpCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      bumpCtx.fillRect(x0, y, w, rowH);
+
+      // Subtle wood grain streaks inside each plank
+      for (let g = 0; g < 16; g += 1) {
+        const gy = y + rand() * rowH;
+        const alpha = (0.04 + rand() * 0.08).toFixed(3);
+        colorCtx.beginPath();
+        colorCtx.moveTo(x0, gy);
+        colorCtx.bezierCurveTo(
+          x0 + w * 0.33, gy + (rand() - 0.5) * 5,
+          x0 + w * 0.66, gy + (rand() - 0.5) * 5,
+          x0 + w, gy + (rand() - 0.5) * 3
+        );
+        colorCtx.strokeStyle = `rgba(60,38,18,${alpha})`;
+        colorCtx.lineWidth = 0.6 + rand() * 1.1;
+        colorCtx.stroke();
+
+        bumpCtx.beginPath();
+        bumpCtx.moveTo(x0, gy);
+        bumpCtx.lineTo(x0 + w, gy);
+        bumpCtx.strokeStyle = `rgba(120,120,120,${alpha})`;
+        bumpCtx.lineWidth = 0.7;
+        bumpCtx.stroke();
+      }
+
+      // Vertical plank joint seam
+      colorCtx.fillStyle = 'rgba(55,35,20,0.28)';
+      colorCtx.fillRect(x0, y, 1.5, rowH);
+      bumpCtx.fillStyle = '#404040';
+      bumpCtx.fillRect(x0, y, 1.5, rowH);
+    }
+
+    // Horizontal plank seam
+    colorCtx.fillStyle = 'rgba(55,35,20,0.32)';
+    colorCtx.fillRect(0, y, size, 1.6);
+    bumpCtx.fillStyle = '#383838';
+    bumpCtx.fillRect(0, y, size, 1.8);
+  }
+}
+
+export function getFloorTextures(lightingMode = 'day') {
+  const key = lightingMode === 'evening' ? 'evening' : 'day';
+  if (floorTextureCache.has(key)) return floorTextureCache.get(key);
+
+  const size = 512;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+
+  const rand = mulberry32(hashString(`hardwood-floor:${key}`));
+  drawHardwoodFloor(
+    colorCanvas.getContext('2d'),
+    bumpCanvas.getContext('2d'),
+    size,
+    rand,
+    key === 'evening'
+  );
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3, 3);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  map.needsUpdate = true;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.repeat.set(3, 3);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.anisotropy = 4;
+  bumpMap.needsUpdate = true;
+
+  const pair = { map, bumpMap };
+  floorTextureCache.set(key, pair);
+  return pair;
+}
+
+let wallTextureCache = null;
+
+export function getWallTexture() {
+  if (wallTextureCache) return wallTextureCache;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const rand = mulberry32(hashString('plaster-wall'));
+
+  ctx.fillStyle = '#f2efe9';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 65; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 14 + rand() * 38;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(120,112,100,${(0.018 + rand() * 0.025).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(120,112,100,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  for (let i = 0; i < 900; i += 1) {
+    ctx.fillStyle = `rgba(90,82,72,${(0.015 + rand() * 0.03).toFixed(3)})`;
+    ctx.fillRect(rand() * size, rand() * size, 1.2, 1.2);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(2, 1);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  wallTextureCache = texture;
+  return texture;
+}
+
 // Resolve which procedural material should be applied to an item.
 // Explicit item.material wins; otherwise fall back to a matching texture color
 // (this keeps older saved projects and catalog items looking consistent).

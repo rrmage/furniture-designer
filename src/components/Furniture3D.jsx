@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { Edges } from '@react-three/drei';
 import { useStore } from '../store/useStore';
 import { rotationToRadians } from '../utils/rotation';
-import { getItemMaterialName, getMaterialMap } from '../utils/textures';
+import { getItemMaterialName, getMaterialBumpMap, getMaterialBumpScale, getMaterialMap } from '../utils/textures';
 
 function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
   const groupRef = useRef();
@@ -54,17 +54,23 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
     }
   };
 
+  const isRealistic = renderMode === 'realistic';
   const materialName = getItemMaterialName(item);
-  const patternMap = getMaterialMap(materialName);
+  const patternMap = isRealistic ? getMaterialMap(materialName) : null;
+  const bumpMap = isRealistic ? getMaterialBumpMap(materialName) : null;
+  const bumpScale = isRealistic ? getMaterialBumpScale(materialName) : 0;
 
   const mainMaterial = (
     <meshStandardMaterial
       color={isColliding ? '#e0455a' : hovered ? '#ffcc00' : item.color}
       map={patternMap || undefined}
+      bumpMap={bumpMap || undefined}
+      bumpScale={bumpScale}
       emissive={isColliding ? '#7a1220' : '#000000'}
       emissiveIntensity={isColliding ? 0.6 : 0}
-      roughness={item.roughness !== undefined ? item.roughness : 0.5}
-      metalness={item.metalness !== undefined ? item.metalness : 0}
+      roughness={isRealistic ? (item.roughness !== undefined ? item.roughness : 0.45) : 0.88}
+      metalness={isRealistic ? (item.metalness !== undefined ? item.metalness : 0) : 0.04}
+      envMapIntensity={isRealistic ? ((item.metalness || 0) > 0.4 || item.transparent ? 1.35 : 1.0) : 0}
       transparent={item.transparent || false}
       opacity={isSelected ? 0.9 : (item.opacity || 1)}
     />
@@ -484,65 +490,102 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
   // Render primitive shapes. The parent group sits on the floor (y = 0),
   // so every shape is lifted by half of its height.
   const renderPrimitive = () => {
+    const showEdges = !isRealistic;
     switch (item.type) {
       case 'cube':
       case 'plane':
         return (
-          <mesh position={[0, item.height / 2, 0]} onPointerDown={handlePointerDown} castShadow receiveShadow>
-            <boxGeometry args={[item.width, item.height, item.depth]} />
-            {mainMaterial}
-          </mesh>
+          <group position={[0, item.height / 2, 0]}>
+            <mesh onPointerDown={handlePointerDown} castShadow receiveShadow>
+              <boxGeometry args={[item.width, item.height, item.depth]} />
+              {mainMaterial}
+            </mesh>
+            {showEdges && (
+              <Edges>
+                <boxGeometry args={[item.width, item.height, item.depth]} />
+              </Edges>
+            )}
+          </group>
         );
 
       case 'cylinder':
         return (
-          <mesh position={[0, item.height / 2, 0]} onPointerDown={handlePointerDown} castShadow receiveShadow>
-            <cylinderGeometry args={[item.width / 2, item.width / 2, item.height, 24]} />
-            {mainMaterial}
-          </mesh>
+          <group position={[0, item.height / 2, 0]}>
+            <mesh onPointerDown={handlePointerDown} castShadow receiveShadow>
+              <cylinderGeometry args={[item.width / 2, item.width / 2, item.height, isRealistic ? 40 : 18]} />
+              {mainMaterial}
+            </mesh>
+            {showEdges && (
+              <Edges>
+                <cylinderGeometry args={[item.width / 2, item.width / 2, item.height, 18]} />
+              </Edges>
+            )}
+          </group>
         );
 
       case 'sphere': {
         const radius = Math.min(item.width, item.depth, item.height) / 2;
         return (
-          <mesh position={[0, radius, 0]} onPointerDown={handlePointerDown} castShadow receiveShadow>
-            <sphereGeometry args={[radius, 32, 32]} />
-            {mainMaterial}
-          </mesh>
+          <group position={[0, radius, 0]}>
+            <mesh onPointerDown={handlePointerDown} castShadow receiveShadow>
+              <sphereGeometry args={[radius, isRealistic ? 40 : 16, isRealistic ? 32 : 12]} />
+              {mainMaterial}
+            </mesh>
+            {showEdges && (
+              <Edges threshold={20}>
+                <sphereGeometry args={[radius, 16, 12]} />
+              </Edges>
+            )}
+          </group>
         );
       }
 
       case 'cone':
         return (
-          <mesh position={[0, item.height / 2, 0]} onPointerDown={handlePointerDown} castShadow receiveShadow>
-            <coneGeometry args={[item.width / 2, item.height, 24]} />
-            {mainMaterial}
-          </mesh>
+          <group position={[0, item.height / 2, 0]}>
+            <mesh onPointerDown={handlePointerDown} castShadow receiveShadow>
+              <coneGeometry args={[item.width / 2, item.height, isRealistic ? 36 : 16]} />
+              {mainMaterial}
+            </mesh>
+            {showEdges && (
+              <Edges>
+                <coneGeometry args={[item.width / 2, item.height, 16]} />
+              </Edges>
+            )}
+          </group>
         );
 
       case 'torus': {
         const tubeRadius = Math.min(item.width, item.depth) / 6;
         const torusRadius = Math.min(item.width, item.depth) / 2 - tubeRadius;
         return (
-          <mesh
-            position={[0, tubeRadius, 0]}
-            rotation={[Math.PI / 2, 0, 0]}
-            onPointerDown={handlePointerDown}
-            castShadow
-            receiveShadow
-          >
-            <torusGeometry args={[torusRadius, tubeRadius, 16, 32]} />
-            {mainMaterial}
-          </mesh>
+          <group position={[0, tubeRadius, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <mesh onPointerDown={handlePointerDown} castShadow receiveShadow>
+              <torusGeometry args={[torusRadius, tubeRadius, isRealistic ? 24 : 12, isRealistic ? 48 : 24]} />
+              {mainMaterial}
+            </mesh>
+            {showEdges && (
+              <Edges threshold={25}>
+                <torusGeometry args={[torusRadius, tubeRadius, 12, 24]} />
+              </Edges>
+            )}
+          </group>
         );
       }
 
       default:
         return (
-          <mesh position={[0, item.height / 2, 0]} onPointerDown={handlePointerDown} castShadow receiveShadow>
-            <boxGeometry args={[item.width, item.height, item.depth]} />
-            {mainMaterial}
-          </mesh>
+          <group position={[0, item.height / 2, 0]}>
+            <mesh onPointerDown={handlePointerDown} castShadow receiveShadow>
+              <boxGeometry args={[item.width, item.height, item.depth]} />
+              {mainMaterial}
+            </mesh>
+            {showEdges && (
+              <Edges>
+                <boxGeometry args={[item.width, item.height, item.depth]} />
+              </Edges>
+            )}
+          </group>
         );
     }
   };
@@ -1016,13 +1059,13 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }) {
               <boxGeometry args={[item.width / 2 - 2, item.height * 0.95, 2]} />
               <meshStandardMaterial color={item.color} />
             </mesh>
-            <mesh onPointerDown={handlePointerDown} position={[-item.width / 4 + 3, item.height / 2, item.depth / 2 + 1]}>
-              <cylinderGeometry args={[1, 1, 20, 8]} rotation={[Math.PI / 2, 0, 0]} />
-              <meshStandardMaterial color="#c0c0c0" metalness={0.8} roughness={0.2} />
+            <mesh onPointerDown={handlePointerDown} position={[-item.width / 4 + 3, item.height / 2, item.depth / 2 + 2.2]}>
+              <cylinderGeometry args={[1, 1, 20, 12]} />
+              <meshStandardMaterial color="#d4d4d4" metalness={0.85} roughness={0.2} envMapIntensity={1.4} />
             </mesh>
-            <mesh onPointerDown={handlePointerDown} position={[item.width / 4 - 3, item.height / 2, item.depth / 2 + 1]}>
-              <cylinderGeometry args={[1, 1, 20, 8]} rotation={[Math.PI / 2, 0, 0]} />
-              <meshStandardMaterial color="#c0c0c0" metalness={0.8} roughness={0.2} />
+            <mesh onPointerDown={handlePointerDown} position={[item.width / 4 - 3, item.height / 2, item.depth / 2 + 2.2]}>
+              <cylinderGeometry args={[1, 1, 20, 12]} />
+              <meshStandardMaterial color="#d4d4d4" metalness={0.85} roughness={0.2} envMapIntensity={1.4} />
             </mesh>
           </group>
         );

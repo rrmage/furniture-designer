@@ -147,7 +147,7 @@ function Room2D() {
     selectFurniture, toggleSelectFurniture, clearSelection,
     selectedId, selectedIds, moveFurniture, addFurniture,
     measureMode, measurements, addMeasurement, beginMove, endMove,
-    draggingIds, lightingMode, shadowsEnabled,
+    draggingIds, lightingMode, shadowsEnabled, snapToGrid, gridSize,
   } = useStore();
   const isEvening = lightingMode === 'evening';
   const svgRef = useRef(null);
@@ -257,11 +257,14 @@ function Room2D() {
       if (!drag.isDragging || drag.itemId == null) return;
       ev.preventDefault?.();
       const point = getSvgCoordinates(ev);
-      moveFurniture(
-        drag.itemId,
-        point.x - drag.offsetX,
-        point.y - drag.offsetY
-      );
+      const state = useStore.getState();
+      let nextX = point.x - drag.offsetX;
+      let nextY = point.y - drag.offsetY;
+      if (state.snapToGrid && state.gridSize > 0) {
+        nextX = Math.round(nextX / state.gridSize) * state.gridSize;
+        nextY = Math.round(nextY / state.gridSize) * state.gridSize;
+      }
+      state.moveFurniture(drag.itemId, nextX, nextY);
     };
 
     const finishDrag = () => {
@@ -403,11 +406,17 @@ function Room2D() {
     try {
       const draggedItem = JSON.parse(data);
       const { x, y } = getSvgCoordinates(e);
+      let targetX = x - draggedItem.width / 2;
+      let targetY = y - draggedItem.depth / 2;
+      if (snapToGrid && gridSize > 0) {
+        targetX = Math.round(targetX / gridSize) * gridSize;
+        targetY = Math.round(targetY / gridSize) * gridSize;
+      }
 
       addFurniture({
         ...draggedItem,
-        x: x - draggedItem.width / 2,
-        y: y - draggedItem.depth / 2,
+        x: targetX,
+        y: targetY,
         rotation: { x: 0, y: 0, z: 0 },
       });
     } catch (err) {
@@ -462,12 +471,22 @@ function Room2D() {
       >
         {/* Grid pattern (aligned to world coordinates, shared by all rooms) */}
         <defs>
-          <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-            <path d="M 20 0 L 0 0 0 20" fill="none" stroke={isEvening ? '#c2b9aa' : '#e0e0e0'} strokeWidth="0.5" />
+          <pattern id="grid" width={gridSize} height={gridSize} patternUnits="userSpaceOnUse">
+            <path
+              d={`M ${gridSize} 0 L 0 0 0 ${gridSize}`}
+              fill="none"
+              stroke={snapToGrid ? (isEvening ? '#8aa6d4' : '#b7cef2') : (isEvening ? '#c2b9aa' : '#e0e0e0')}
+              strokeWidth={snapToGrid ? 0.75 : 0.5}
+            />
           </pattern>
-          <pattern id="gridLarge" width="100" height="100" patternUnits="userSpaceOnUse">
-            <rect width="100" height="100" fill="url(#grid)" />
-            <path d="M 100 0 L 0 0 0 100" fill="none" stroke={isEvening ? '#9b9183' : '#c0c0c0'} strokeWidth="1" />
+          <pattern id="gridLarge" width={gridSize * 5} height={gridSize * 5} patternUnits="userSpaceOnUse">
+            <rect width={gridSize * 5} height={gridSize * 5} fill="url(#grid)" />
+            <path
+              d={`M ${gridSize * 5} 0 L 0 0 0 ${gridSize * 5}`}
+              fill="none"
+              stroke={snapToGrid ? (isEvening ? '#acc2e8' : '#7ba6e8') : (isEvening ? '#9b9183' : '#c0c0c0')}
+              strokeWidth={snapToGrid ? 1.2 : 1}
+            />
           </pattern>
           <radialGradient id="eveningRoomGlow" cx="50%" cy="50%" r="65%">
             <stop offset="0%" stopColor="#ffdfa8" stopOpacity="0.28" />

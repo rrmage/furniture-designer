@@ -639,3 +639,253 @@ body {
     justify-content: flex-end;
   }
 }
+
+/* Status notification banner (replaces browser alert dialogs) */
+.status-banner {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  z-index: 1080;
+  max-width: 360px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+
+/* Print & layout sheet preview inside PrintModal */
+.print-preview-frame {
+  background: #e9ecef;
+  border: 1px solid #ced4da;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  display: flex;
+  justify-content: center;
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.print-preview-paper {
+  background: #ffffff;
+  width: 100%;
+  border-radius: 0.25rem;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  padding: 1rem;
+}
+
+.print-preview-frame.is-portrait .print-preview-paper {
+  max-width: 560px;
+}
+
+.print-preview-frame.is-landscape .print-preview-paper {
+  max-width: 820px;
+}
+
+.print-preview-header {
+  background: #212529;
+  color: #ffffff;
+  padding: 0.65rem 0.9rem;
+  border-radius: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.print-preview-image-wrap {
+  border: 1px solid #dee2e6;
+  border-radius: 0.25rem;
+  background: #f8f9fa;
+  padding: 0.35rem;
+  text-align: center;
+}
+
+.print-preview-image {
+  max-width: 100%;
+  max-height: 300px;
+  object-fit: contain;
+  display: inline-block;
+}
+
+.print-preview-table {
+  font-size: 0.78rem;
+}
+
+/* Hidden on screen; rendered cleanly when printing */
+.print-sheet {
+  display: none;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    width: auto !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .app-container,
+  .modal,
+  .modal-backdrop,
+  .status-banner {
+    display: none !important;
+  }
+
+  .print-sheet {
+    display: block !important;
+    width: 100%;
+    color: #212529;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+
+  .print-sheet-header {
+    background: #212529 !important;
+    color: #ffffff !important;
+    padding: 12px 16px;
+    border-radius: 4px;
+    margin-bottom: 12px;
+    break-inside: avoid;
+  }
+
+  .print-sheet-title {
+    margin: 0 0 4px 0;
+    font-size: 18px;
+    font-weight: 700;
+  }
+
+  .print-sheet-meta {
+    font-size: 10px;
+    color: #d7dde3 !important;
+  }
+
+  .print-sheet-image-box {
+    border: 1px solid #cfd6dd;
+    border-radius: 4px;
+    background: #f8f9fa !important;
+    padding: 6px;
+    text-align: center;
+    margin-bottom: 14px;
+    break-inside: avoid;
+  }
+
+  .print-sheet-image {
+    max-width: 100%;
+    max-height: 48vh;
+    object-fit: contain;
+  }
+
+  .print-sheet-section {
+    margin-bottom: 14px;
+  }
+
+  .print-sheet-section h3 {
+    font-size: 12px;
+    font-weight: 700;
+    margin: 0 0 6px 0;
+  }
+
+  .print-sheet-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10px;
+  }
+
+  .print-sheet-table th,
+  .print-sheet-table td {
+    border: 1px solid #cfd6dd;
+    padding: 5px 8px;
+  }
+
+  .print-sheet-table th {
+    background: #343a40 !important;
+    color: #ffffff !important;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .print-sheet-table th.num,
+  .print-sheet-table td.num {
+    text-align: right;
+  }
+
+  .print-sheet-table tr.total-row td {
+    background: #e9ecef !important;
+    font-weight: 700;
+  }
+
+  .print-sheet-table tr {
+    break-inside: avoid;
+  }
+}
+
+/* AR/VR modal cards */
+.arvr-option-card {
+  border: 1px solid #dee2e6;
+  border-radius: 0.5rem;
+  background: #ffffff;
+  padding: 0.9rem 1rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.arvr-option-card.is-featured {
+  border-color: #0d6efd;
+  background: #f4f8ff;
+}
+
+/* First-person walkthrough HUD inside the 3D canvas */
+.walkthrough-hint {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: calc(100% - 2rem);
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  background: rgba(20, 26, 38, 0.86);
+  color: #f8f9fa;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+.walkthrough-crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.walkthrough-hud {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  max-width: calc(100% - 1.5rem);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.65rem;
+  background: rgba(20, 26, 38, 0.88);
+  backdrop-filter: blur(6px);
+  color: #f8f9fa;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+}
+
+.walkthrough-divider {
+  width: 1px;
+  height: 20px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+

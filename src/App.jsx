@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Container, Navbar, Button, Modal, Form, Alert } from 'react-bootstrap';
+import { Container, Navbar, Button, Dropdown, Modal, Form, Alert } from 'react-bootstrap';
 import Sidebar from './components/Sidebar';
 import Editor from './components/Editor';
 import PropertiesPanel from './components/PropertiesPanel';
 import HistoryPanel from './components/HistoryPanel';
 import PanelRail from './components/PanelRail';
+import PrintModal from './components/PrintModal';
 import { useStore } from './store/useStore';
 import { getRedoEntry, getUndoEntry, replayHistory } from './utils/history';
 import { getRoomsBounds } from './utils/rooms';
+import { normalizeRotation } from './utils/rotation';
+import {
+  captureLayoutImage,
+  downloadFile,
+  downloadJSONText,
+  exportLayoutPDF,
+  exportLayoutPNG,
+  formatAreaM2,
+} from './utils/exportLayout';
 
 // Side panels can be hidden; the choice is remembered between visits.
 const PANELS_STORAGE_KEY = 'furniture-designer-panels';
@@ -24,28 +34,42 @@ const readPanelState = () => {
   }
 };
 
-const downloadFile = (href, filename) => {
-  const link = document.createElement('a');
-  link.href = href;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-};
-
 function App() {
   const {
     viewMode, setViewMode, exportToJSON, rooms,
     furniture, clearFurniture, historyEntries, historyBase, interactionActive, undo, redo,
+    lightingMode, shadowsEnabled, getTotalPrice,
   } = useStore();
   const bounds = useMemo(() => getRoomsBounds(rooms), [rooms]);
+  const totalPrice = getTotalPrice();
   const [showExport, setShowExport] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [showPrint, setShowPrint] = useState(false);
+  const [printTitle, setPrintTitle] = useState('Furniture Design Layout');
+  const [printOrientation, setPrintOrientation] = useState('landscape');
+  const [printIncludeRooms, setPrintIncludeRooms] = useState(true);
+  const [printIncludeFurniture, setPrintIncludeFurniture] = useState(true);
+  const [printPreviewImage, setPrintPreviewImage] = useState(null);
+  const [printLoading, setPrintLoading] = useState(false);
+  const [printError, setPrintError] = useState('');
+  const [busyExport, setBusyExport] = useState('');
+  const [statusNotice, setStatusNotice] = useState(null);
+  const [copyNotice, setCopyNotice] = useState(null);
   const [importText, setImportText] = useState('');
   const [importError, setImportError] = useState('');
   const [jsonOutput, setJsonOutput] = useState('');
   const [panels, setPanels] = useState(readPanelState);
+
+  const showNotice = (variant, text) => {
+    setStatusNotice({ variant, text });
+  };
+
+  useEffect(() => {
+    if (!statusNotice) return undefined;
+    const timer = setTimeout(() => setStatusNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [statusNotice]);
 
   useEffect(() => {
     try {
@@ -110,23 +134,25 @@ function App() {
   const handleExportJSON = () => {
     const json = exportToJSON();
     setJsonOutput(json);
+    setCopyNotice(null);
     setShowExport(true);
   };
 
   const handleDownloadJSON = () => {
-    const blob = new Blob([jsonOutput], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    downloadFile(url, 'furniture-project.json');
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadJSONText(jsonOutput, 'furniture-project.json');
+    showNotice('success', 'Exported furniture-project.json');
   };
 
   const handleCopyJSON = async () => {
     try {
       await navigator.clipboard.writeText(jsonOutput);
-      alert('Copied to clipboard!');
+      setCopyNotice({ variant: 'success', text: 'JSON configuration copied to clipboard.' });
     } catch (err) {
       console.error('Clipboard error:', err);
-      alert('Could not copy to clipboard. Please select the text and copy it manually.');
+      setCopyNotice({
+        variant: 'warning',
+        text: 'Could not copy automatically. Select the text below and press Ctrl+C / Cmd+C.',
+      });
     }
   };
 
@@ -161,55 +187,84 @@ function App() {
   };
 
   const handleExportImage = async () => {
+    setBusyExport('png');
     try {
-      if (viewMode === '3d') {
-        const canvas = document.querySelector('.canvas-container canvas');
-        if (!canvas) throw new Error('3D canvas not found');
-        downloadFile(canvas.toDataURL('image/png'), 'furniture-design.png');
-        return;
-      }
-
-      // 2D SVG -> PNG
-      const svg = document.querySelector('.canvas-container svg');
-      if (!svg) throw new Error('2D view not found');
-      const viewBox = (svg.getAttribute('viewBox') || `0 0 ${bounds.width} ${bounds.depth}`)
-        .split(/\s+/).map(Number);
-      const width = viewBox[2] || bounds.width;
-      const height = viewBox[3] || bounds.depth;
-      const scale = 2;
-
-      const clone = svg.cloneNode(true);
-      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-      clone.setAttribute('width', width * scale);
-      clone.setAttribute('height', height * scale);
-
-      const xml = new XMLSerializer().serializeToString(clone);
-      const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
-
-      const img = new Image();
-      await new Promise((resolve, reject) => {
-        img.onload = resolve;
-        img.onerror = reject;
-        img.src = url;
-      });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = width * scale;
-      canvas.height = height * scale;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(url);
-
-      downloadFile(canvas.toDataURL('image/png'), 'furniture-design-2d.png');
+      const filename = await exportLayoutPNG({ viewMode, bounds });
+      showNotice('success', `Exported ${filename}`);
     } catch (err) {
       console.error('Export image failed:', err);
-      alert('Failed to export image');
+      showNotice('danger', err.message || 'Failed to export PNG image.');
+    } finally {
+      setBusyExport('');
     }
   };
 
+  const handleExportPDF = async (capturedImage = null) => {
+    setBusyExport('pdf');
+    setPrintError('');
+    try {
+      const filename = await exportLayoutPDF({
+        viewMode,
+        bounds,
+        rooms,
+        furniture,
+        lightingMode,
+        shadowsEnabled,
+        totalPrice,
+        title: printTitle,
+        orientation: printOrientation,
+        includeRooms: printIncludeRooms,
+        includeFurniture: printIncludeFurniture,
+        capturedImage,
+      });
+      showNotice('success', `Exported ${filename}`);
+    } catch (err) {
+      console.error('Export PDF failed:', err);
+      const message = err.message || 'Failed to export PDF document.';
+      setPrintError(message);
+      showNotice('danger', message);
+    } finally {
+      setBusyExport('');
+    }
+  };
+
+  const handleOpenPrint = async () => {
+    setShowPrint(true);
+    setPrintError('');
+    setPrintLoading(true);
+    setPrintPreviewImage(null);
+    try {
+      const image = await captureLayoutImage({ viewMode, bounds, scale: 2 });
+      setPrintPreviewImage(image);
+    } catch (err) {
+      console.error('Print preview capture failed:', err);
+      setPrintError(err.message || 'Could not capture the current layout for printing.');
+    } finally {
+      setPrintLoading(false);
+    }
+  };
+
+  const handlePrintNow = () => {
+    if (!printPreviewImage) return;
+    setTimeout(() => {
+      try {
+        window.print();
+      } catch (err) {
+        console.error('Print failed:', err);
+        setPrintError('Could not open the print dialog. Use Download PDF instead.');
+      }
+    }, 80);
+  };
+
+  const handleDownloadPreviewPNG = () => {
+    if (!printPreviewImage?.dataUrl) return;
+    const filename = viewMode === '3d' ? 'furniture-design-3d.png' : 'furniture-design-2d.png';
+    downloadFile(printPreviewImage.dataUrl, filename);
+    showNotice('success', `Exported ${filename}`);
+  };
+
   return (
+    <>
     <div className="app-container">
       <Navbar bg="dark" variant="dark" className="py-2">
         <Container fluid className="d-flex flex-wrap align-items-center gap-2">
@@ -269,11 +324,39 @@ function App() {
 
             <span className="navbar-divider" aria-hidden="true" />
 
-            <Button variant="outline-light" size="sm" onClick={handleExportImage}>
-              📷 Export Image
-            </Button>
-            <Button variant="outline-light" size="sm" onClick={handleExportJSON}>
-              💾 Export JSON
+            <Dropdown align="end">
+              <Dropdown.Toggle
+                variant="outline-light"
+                size="sm"
+                id="export-layout-dropdown"
+                disabled={Boolean(busyExport)}
+              >
+                {busyExport === 'png'
+                  ? 'Exporting PNG…'
+                  : busyExport === 'pdf'
+                    ? 'Exporting PDF…'
+                    : '📤 Export'}
+              </Dropdown.Toggle>
+              <Dropdown.Menu>
+                <Dropdown.Item onClick={handleExportImage}>
+                  🖼️ Export as PNG Image
+                </Dropdown.Item>
+                <Dropdown.Item onClick={() => handleExportPDF()}>
+                  📄 Export as PDF Document
+                </Dropdown.Item>
+                <Dropdown.Divider />
+                <Dropdown.Item onClick={handleExportJSON}>
+                  💾 Export as JSON Config
+                </Dropdown.Item>
+              </Dropdown.Menu>
+            </Dropdown>
+            <Button
+              variant="outline-light"
+              size="sm"
+              onClick={handleOpenPrint}
+              title="Preview and print layout sheet"
+            >
+              🖨️ Print
             </Button>
             <Button
               variant="outline-light"
@@ -323,6 +406,11 @@ function App() {
           <Modal.Title>Export Project (JSON)</Modal.Title>
         </Modal.Header>
         <Modal.Body>
+          {copyNotice && (
+            <Alert variant={copyNotice.variant} className="py-2 small">
+              {copyNotice.text}
+            </Alert>
+          )}
           <Form.Control
             as="textarea"
             rows={12}
@@ -337,6 +425,32 @@ function App() {
           <Button variant="primary" onClick={handleDownloadJSON}>Download .json</Button>
         </Modal.Footer>
       </Modal>
+
+      <PrintModal
+        show={showPrint}
+        onHide={() => setShowPrint(false)}
+        title={printTitle}
+        onTitleChange={setPrintTitle}
+        orientation={printOrientation}
+        onOrientationChange={setPrintOrientation}
+        includeRooms={printIncludeRooms}
+        onIncludeRoomsChange={setPrintIncludeRooms}
+        includeFurniture={printIncludeFurniture}
+        onIncludeFurnitureChange={setPrintIncludeFurniture}
+        previewImage={printPreviewImage}
+        loading={printLoading}
+        error={printError}
+        rooms={rooms}
+        furniture={furniture}
+        totalPrice={totalPrice}
+        viewMode={viewMode}
+        lightingMode={lightingMode}
+        shadowsEnabled={shadowsEnabled}
+        onDownloadPNG={handleDownloadPreviewPNG}
+        onDownloadPDF={() => handleExportPDF(printPreviewImage)}
+        onPrint={handlePrintNow}
+        busyAction={busyExport}
+      />
 
       <Modal show={showImport} onHide={() => setShowImport(false)} size="lg">
         <Modal.Header closeButton>
@@ -373,6 +487,110 @@ function App() {
         </Modal.Footer>
       </Modal>
     </div>
+
+    {statusNotice && (
+      <Alert
+        variant={statusNotice.variant}
+        dismissible
+        onClose={() => setStatusNotice(null)}
+        className="status-banner py-2 px-3 small mb-0"
+      >
+        {statusNotice.text}
+      </Alert>
+    )}
+
+    {/* Dedicated printable layout sheet (visible only via @media print) */}
+    <div className="print-sheet" aria-hidden="true">
+      <style>{`@media print { @page { size: ${printOrientation}; margin: 12mm; } }`}</style>
+      <div className="print-sheet-header">
+        <h1 className="print-sheet-title">{printTitle || 'Furniture Design Layout'}</h1>
+        <div className="print-sheet-meta">
+          Generated: {new Date().toLocaleString()} · View: {viewMode === '3d' ? '3D Perspective' : '2D Floor Plan'} · Lighting: {lightingMode === 'evening' ? 'Evening' : 'Day'} · Shadows: {shadowsEnabled ? 'On' : 'Off'} · Rooms: {rooms.length} · Items: {furniture.length}
+        </div>
+      </div>
+
+      {printPreviewImage?.dataUrl && (
+        <div className="print-sheet-image-box">
+          <img
+            src={printPreviewImage.dataUrl}
+            alt="Furniture design layout"
+            className="print-sheet-image"
+          />
+        </div>
+      )}
+
+      {printIncludeRooms && rooms.length > 0 && (
+        <div className="print-sheet-section">
+          <h3>Rooms Summary</h3>
+          <table className="print-sheet-table">
+            <thead>
+              <tr>
+                <th>Room</th>
+                <th>Dimensions (W × D × H)</th>
+                <th className="num">Floor Area</th>
+                <th className="num">Items</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rooms.map((room, idx) => {
+                const roomItems = furniture.filter((item) => {
+                  const cx = item.x + item.width / 2;
+                  const cy = item.y + item.depth / 2;
+                  return cx >= room.x && cx <= room.x + room.width && cy >= room.y && cy <= room.y + room.depth;
+                }).length;
+                return (
+                  <tr key={room.id || idx}>
+                    <td>{room.name || `Room ${idx + 1}`}</td>
+                    <td>{room.width} × {room.depth} × {room.height} cm</td>
+                    <td className="num">{formatAreaM2(room)} m²</td>
+                    <td className="num">{roomItems}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {printIncludeFurniture && (
+        <div className="print-sheet-section">
+          <h3>Furniture Schedule</h3>
+          {furniture.length === 0 ? (
+            <p className="small">No furniture items placed in the layout.</p>
+          ) : (
+            <table className="print-sheet-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Item</th>
+                  <th>Dimensions (W × D × H)</th>
+                  <th>Position (X, Y)</th>
+                  <th className="num">Rotation</th>
+                  <th className="num">Price</th>
+                </tr>
+              </thead>
+              <tbody>
+                {furniture.map((item, idx) => (
+                  <tr key={item.id || idx}>
+                    <td>{idx + 1}</td>
+                    <td>{item.name || item.type || 'Item'}</td>
+                    <td>{item.width} × {item.depth} × {item.height} cm</td>
+                    <td>{Math.round(item.x)}, {Math.round(item.y)} cm</td>
+                    <td className="num">{Math.round(normalizeRotation(item.rotation).y || 0)}°</td>
+                    <td className="num">${(Number(item.price) || 0).toFixed(2)}</td>
+                  </tr>
+                ))}
+                <tr className="total-row">
+                  <td colSpan={5}>Total</td>
+                  <td className="num">${(Number(totalPrice) || 0).toFixed(2)}</td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </div>
+    </>
   );
 }
 

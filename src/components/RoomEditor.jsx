@@ -62,6 +62,7 @@ function RoomEditor({ show, onHide }) {
   const {
     rooms, activeRoomId, furniture,
     setRoomDimensions, addRoom, removeRoom, setActiveRoom,
+    snapToGrid, setSnapToGrid, gridSize, setGridSize,
   } = useStore();
 
   const initialRoom = getActiveRoom(rooms, activeRoomId) || rooms[0];
@@ -427,6 +428,39 @@ function RoomEditor({ show, onHide }) {
             <Button variant="success" onClick={handleAddRoom}>
               ➕ Add room
             </Button>
+          </Col>
+        </Row>
+
+        <hr className="my-4" />
+        <div className="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-2">
+          <h6 className="mb-0">Grid &amp; Alignment Settings</h6>
+          <span className="small text-muted">Applies to dragging and dropping furniture in 2D and 3D</span>
+        </div>
+        <Row className="g-3 align-items-center">
+          <Col md={6}>
+            <Form.Check
+              type="switch"
+              id="room-modal-snap-to-grid"
+              label="Enable snap to grid"
+              checked={snapToGrid}
+              onChange={(e) => setSnapToGrid(e.target.checked)}
+            />
+          </Col>
+          <Col md={6}>
+            <Form.Group controlId="room-modal-grid-size" className="d-flex align-items-center gap-2">
+              <Form.Label className="small fw-semibold mb-0 text-nowrap">Grid spacing</Form.Label>
+              <Form.Select
+                size="sm"
+                value={gridSize}
+                onChange={(e) => setGridSize(Number(e.target.value))}
+              >
+                <option value={5}>5 cm (Fine)</option>
+                <option value={10}>10 cm (Default)</option>
+                <option value={20}>20 cm</option>
+                <option value={25}>25 cm</option>
+                <option value={50}>50 cm (Coarse)</option>
+              </Form.Select>
+            </Form.Group>
           </Col>
         </Row>
       </Modal.Body>
