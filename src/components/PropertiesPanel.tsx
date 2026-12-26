@@ -42,6 +42,7 @@ function PropertiesPanel({ onCollapse, isDrawer = false }: PropertiesPanelProps)
     addOpening, updateOpening, moveOpening, removeOpening,
     measureMode, snapToGrid, setSnapToGrid, smartSnap, setSmartSnap, gridSize, setGridSize,
     showDimensions, setShowDimensions, showErgonomics, setShowErgonomics,
+    animateSelection, setAnimateSelection,
     customTextures, addCustomTexture, removeCustomTexture,
     openFurnitureBuilder,
     openMaterialStudio,
@@ -81,6 +82,8 @@ function PropertiesPanel({ onCollapse, isDrawer = false }: PropertiesPanelProps)
       setShowDimensions: s.setShowDimensions,
       showErgonomics: s.showErgonomics,
       setShowErgonomics: s.setShowErgonomics,
+      animateSelection: s.animateSelection,
+      setAnimateSelection: s.setAnimateSelection,
       customTextures: s.customTextures,
       addCustomTexture: s.addCustomTexture,
       removeCustomTexture: s.removeCustomTexture,
@@ -163,6 +166,8 @@ function PropertiesPanel({ onCollapse, isDrawer = false }: PropertiesPanelProps)
           setShowDimensions={setShowDimensions}
           showErgonomics={showErgonomics}
           setShowErgonomics={setShowErgonomics}
+          animateSelection={animateSelection}
+          setAnimateSelection={setAnimateSelection}
         />
       </aside>
     );

@@ -141,6 +141,8 @@ export const en = {
   'sidebar.tip3': 'Enable Edit Mode to drag directly in 3D',
   'sidebar.tip4': 'Changes autosave locally in IndexedDB',
   'sidebar.partsCount': '{parts} parts · {fasteners} pcs',
+  'sidebar.searchCatalog': 'Search furniture & decor…',
+  'sidebar.noCatalogMatches': 'Nothing matched “{query}”.',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': 'Doors, Windows & Walls',
@@ -148,6 +150,9 @@ export const en = {
   'cat.Tables': 'Tables',
   'cat.Storage': 'Storage',
   'cat.Beds': 'Beds',
+  'cat.Kitchen': 'Kitchen',
+  'cat.Bathroom': 'Bathroom',
+  'cat.Lighting': 'Lighting',
   'cat.Decor': 'Decor',
 
   // Palette & Surfaces
@@ -182,6 +187,7 @@ export const en = {
   'inspector.smartSnap': 'Smart snap (walls & furniture)',
   'inspector.dimensionLabels': 'Dimension labels on selection',
   'inspector.ergoOverlay': 'Ergonomics check overlay',
+  'inspector.animateSelection': 'Animate selected object in 3D',
   'inspector.noSelection': 'No item selected',
   'inspector.noSelectionHint': 'Click any furniture piece, door, window, or partition on the canvas to adjust its properties.',
   'inspector.group': 'Group',

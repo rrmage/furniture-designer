@@ -38,6 +38,7 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }: Furnitu
     lightingMode,
     customTextures,
     showDimensions,
+    animateSelection,
     walkthroughMode,
     explodedItemId,
     explodeSettings,
@@ -49,6 +50,7 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }: Furnitu
       lightingMode: s.lightingMode,
       customTextures: s.customTextures,
       showDimensions: s.showDimensions,
+      animateSelection: s.animateSelection,
       walkthroughMode: s.walkthroughMode,
       explodedItemId: s.explodedItemId,
       explodeSettings: s.explodeSettings,
@@ -58,9 +60,11 @@ function Furniture3D({ item, isSelected, isColliding = false, onClick }: Furnitu
 
   useFrame((state) => {
     if (!groupRef.current) return;
-    groupRef.current.rotation.y = isSelected
-      ? Math.sin(state.clock.elapsedTime * 2) * 0.05
-      : 0;
+    if (isSelected && animateSelection) {
+      groupRef.current.rotation.y = Math.sin(state.clock.elapsedTime * 2) * 0.05;
+    } else if (groupRef.current.rotation.y !== 0) {
+      groupRef.current.rotation.y = 0;
+    }
   });
 
   const rotationRad = rotationToRadians(item.rotation);

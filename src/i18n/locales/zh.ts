@@ -143,6 +143,8 @@ export const zh: TranslationDict = {
   'sidebar.tip3': '开启编辑模式后可直接在 3D 中拖动',
   'sidebar.tip4': '所有修改自动保存在本地 IndexedDB',
   'sidebar.partsCount': '{parts} 件 · {fasteners} 颗',
+  'sidebar.searchCatalog': '搜索家具和装饰…',
+  'sidebar.noCatalogMatches': '未找到“{query}”相关项目。',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': '门窗与墙体',
@@ -150,6 +152,9 @@ export const zh: TranslationDict = {
   'cat.Tables': '桌类',
   'cat.Storage': '收纳柜',
   'cat.Beds': '床具',
+  'cat.Kitchen': '厨房',
+  'cat.Bathroom': '卫浴',
+  'cat.Lighting': '灯具照明',
   'cat.Decor': '装饰',
 
   // Palette & Surfaces
@@ -184,6 +189,7 @@ export const zh: TranslationDict = {
   'inspector.smartSnap': '智能吸附（墙体与家具）',
   'inspector.dimensionLabels': '选中时显示尺寸',
   'inspector.ergoOverlay': '人体工学检查覆盖层',
+  'inspector.animateSelection': '3D 选中晃动动画',
   'inspector.noSelection': '未选中任何对象',
   'inspector.noSelectionHint': '点击画布上的家具、门、窗或隔墙以调整属性。',
   'inspector.group': '编组',

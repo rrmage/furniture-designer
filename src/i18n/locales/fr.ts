@@ -143,6 +143,8 @@ export const fr: TranslationDict = {
   'sidebar.tip3': 'Activez Éditer pour déplacer directement en 3D',
   'sidebar.tip4': 'Sauvegarde automatique locale dans IndexedDB',
   'sidebar.partsCount': '{parts} pcs · {fasteners} fix.',
+  'sidebar.searchCatalog': 'Rechercher meubles et déco…',
+  'sidebar.noCatalogMatches': 'Aucun résultat pour « {query} ».',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': 'Portes, fenêtres et murs',
@@ -150,6 +152,9 @@ export const fr: TranslationDict = {
   'cat.Tables': 'Tables',
   'cat.Storage': 'Rangements',
   'cat.Beds': 'Lits',
+  'cat.Kitchen': 'Cuisine',
+  'cat.Bathroom': 'Salle de bain',
+  'cat.Lighting': 'Éclairage',
   'cat.Decor': 'Décoration',
 
   // Palette & Surfaces
@@ -184,6 +189,7 @@ export const fr: TranslationDict = {
   'inspector.smartSnap': 'Magnétisme intelligent',
   'inspector.dimensionLabels': 'Cotes sur la sélection',
   'inspector.ergoOverlay': 'Aperçu ergonomique',
+  'inspector.animateSelection': 'Animer la sélection en 3D',
   'inspector.noSelection': 'Aucune sélection',
   'inspector.noSelectionHint': 'Cliquez sur un meuble, une porte, une fenêtre ou une cloison.',
   'inspector.group': 'Groupe',

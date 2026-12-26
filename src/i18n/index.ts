@@ -10,8 +10,9 @@ import { pt } from './locales/pt';
 import { ja } from './locales/ja';
 import { it } from './locales/it';
 import { LOCALE_LIST, type LocaleCode, type TranslationParams } from './types';
+import { translateCatalogItemName } from './catalogTranslations';
 
-export { LOCALE_LIST };
+export { LOCALE_LIST, translateCatalogItemName };
 export type { LocaleCode, TranslationKey, TranslationParams };
 
 const STORAGE_KEY = 'furniture-designer-locale';

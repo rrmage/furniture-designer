@@ -143,6 +143,8 @@ export const es: TranslationDict = {
   'sidebar.tip3': 'Activa el modo Editar para mover directamente en 3D',
   'sidebar.tip4': 'Los cambios se guardan automáticamente en IndexedDB',
   'sidebar.partsCount': '{parts} pzas · {fasteners} uds.',
+  'sidebar.searchCatalog': 'Buscar muebles y decoración…',
+  'sidebar.noCatalogMatches': 'Sin resultados para «{query}».',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': 'Puertas, ventanas y paredes',
@@ -150,6 +152,9 @@ export const es: TranslationDict = {
   'cat.Tables': 'Mesas',
   'cat.Storage': 'Almacenamiento',
   'cat.Beds': 'Camas',
+  'cat.Kitchen': 'Cocina',
+  'cat.Bathroom': 'Baño',
+  'cat.Lighting': 'Iluminación',
   'cat.Decor': 'Decoración',
 
   // Palette & Surfaces
@@ -184,6 +189,7 @@ export const es: TranslationDict = {
   'inspector.smartSnap': 'Ajuste inteligente (paredes y muebles)',
   'inspector.dimensionLabels': 'Etiquetas de medida al seleccionar',
   'inspector.ergoOverlay': 'Capa de ergonomía',
+  'inspector.animateSelection': 'Animar selección en 3D',
   'inspector.noSelection': 'Sin selección',
   'inspector.noSelectionHint': 'Haz clic en un mueble, puerta, ventana o tabique para editar sus propiedades.',
   'inspector.group': 'Grupo',

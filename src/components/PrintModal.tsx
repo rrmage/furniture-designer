@@ -1,7 +1,6 @@
 import { Download, FileText, Loader2, Printer } from 'lucide-react';
-import { useI18n } from '../i18n';
-import { type CapturedLayoutImage, formatAreaM2 } from '../utils/exportLayout';
-import { normalizeRotation } from '../utils/rotation';
+import { translateCatalogItemName, useI18n } from '../i18n';
+import { type CapturedLayoutImage, formatAreaM2, normalizeDisplayYaw } from '../utils/exportLayout';
 import {
   StudioAlert,
   StudioButton,
@@ -62,6 +61,7 @@ function PrintModal({
   onPrint,
   busyAction,
 }: PrintModalProps) {
+  const locale = useI18n((s) => s.locale);
   const t = useI18n((s) => s.t);
   return (
     <StudioModal
@@ -241,9 +241,9 @@ function PrintModal({
                         {furniture.map((item, idx) => (
                           <tr key={item.id || idx}>
                             <td className="px-2.5 py-1.5 font-mono text-slate-500">{idx + 1}</td>
-                            <td className="px-2.5 py-1.5 text-slate-800">{item.name || item.type || t('print.item')}</td>
+                            <td className="px-2.5 py-1.5 text-slate-800">{translateCatalogItemName(locale, item.name || item.type || t('print.item'))}</td>
                             <td className="px-2.5 py-1.5 font-mono text-slate-600">{item.width}×{item.depth}×{item.height} cm</td>
-                            <td className="px-2.5 py-1.5 font-mono text-right text-slate-600">{Math.round(normalizeRotation(item.rotation).y || 0)}°</td>
+                            <td className="px-2.5 py-1.5 font-mono text-right text-slate-600">{normalizeDisplayYaw(item.rotation)}°</td>
                             <td className="px-2.5 py-1.5 font-mono text-right text-slate-800">${(Number(item.price) || 0).toFixed(2)}</td>
                           </tr>
                         ))}

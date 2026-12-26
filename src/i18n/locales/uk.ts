@@ -143,6 +143,8 @@ export const uk: TranslationDict = {
   'sidebar.tip3': 'Увімкніть режим «Правка», щоб рухати прямо в 3D',
   'sidebar.tip4': 'Зміни автозберігаються локально в IndexedDB',
   'sidebar.partsCount': '{parts} дет. · {fasteners} кріпл.',
+  'sidebar.searchCatalog': 'Пошук меблів та декору…',
+  'sidebar.noCatalogMatches': 'Нічого не знайдено за «{query}».',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': 'Двері, вікна та стіни',
@@ -150,6 +152,9 @@ export const uk: TranslationDict = {
   'cat.Tables': 'Столи',
   'cat.Storage': 'Зберігання',
   'cat.Beds': 'Ліжка',
+  'cat.Kitchen': 'Кухня',
+  'cat.Bathroom': 'Ванна',
+  'cat.Lighting': 'Освітлення',
   'cat.Decor': 'Декор',
 
   // Palette & Surfaces
@@ -184,6 +189,7 @@ export const uk: TranslationDict = {
   'inspector.smartSnap': 'Розумні прив’язки (стіни та меблі)',
   'inspector.dimensionLabels': 'Розміри при виділенні',
   'inspector.ergoOverlay': 'Оверлей перевірки ергономіки',
+  'inspector.animateSelection': 'Анімація вибраного об’єкта в 3D',
   'inspector.noSelection': 'Нічого не вибрано',
   'inspector.noSelectionHint': 'Натисніть на меблі, двері, вікно або перегородку, щоб змінити параметри.',
   'inspector.group': 'Група',

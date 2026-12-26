@@ -14,6 +14,8 @@ interface InspectorDisplayControlsProps {
   setShowDimensions: (enabled: boolean) => void;
   showErgonomics: boolean;
   setShowErgonomics: (enabled: boolean) => void;
+  animateSelection: boolean;
+  setAnimateSelection: (enabled: boolean) => void;
 }
 
 export function InspectorDisplayControls({
@@ -27,6 +29,8 @@ export function InspectorDisplayControls({
   setShowDimensions,
   showErgonomics,
   setShowErgonomics,
+  animateSelection,
+  setAnimateSelection,
 }: InspectorDisplayControlsProps) {
   const t = useI18n((s) => s.t);
 
@@ -79,6 +83,13 @@ export function InspectorDisplayControls({
             label={t('inspector.ergoOverlay')}
             checked={showErgonomics}
             onChange={setShowErgonomics}
+            className="w-full"
+          />
+          <StudioSwitch
+            id="settings-animate-selection"
+            label={t('inspector.animateSelection')}
+            checked={animateSelection}
+            onChange={setAnimateSelection}
             className="w-full"
           />
         </div>

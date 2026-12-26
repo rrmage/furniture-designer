@@ -1,4 +1,5 @@
 import type { jsPDF } from 'jspdf';
+import { type LocaleCode, type TranslationKey, translate as translateI18n, translateCatalogItemName, useI18n } from '../i18n';
 import type { FurnitureItem, LightingMode, Room, RoomBounds, ViewMode } from '../types/domain';
 import { normalizeRotation } from './rotation';
 
@@ -110,6 +111,215 @@ export const downloadJSONText = (jsonText: string, filename = 'furniture-project
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
+// ---------------------------------------------------------------------------
+// Unicode PDF font loader (LiberationSans Regular + Bold) + CJK/Emoji fallback
+// ---------------------------------------------------------------------------
+
+const PDF_FONT_NAME = 'LiberationSans';
+let cachedFontsPromise: Promise<{ regular: string; bold: string } | null> | null = null;
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+async function fetchFontBase64(url: string): Promise<string> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Font load failed (${res.status}): ${url}`);
+  const buffer = await res.arrayBuffer();
+  return arrayBufferToBase64(buffer);
+}
+
+async function loadUnicodeFonts(): Promise<{ regular: string; bold: string } | null> {
+  if (typeof fetch !== 'function') return null;
+  if (!cachedFontsPromise) {
+    cachedFontsPromise = Promise.all([
+      fetchFontBase64('/fonts/LiberationSans-Regular.ttf'),
+      fetchFontBase64('/fonts/LiberationSans-Bold.ttf'),
+    ])
+      .then(([regular, bold]) => ({ regular, bold }))
+      .catch(() => null);
+  }
+  return cachedFontsPromise;
+}
+
+async function registerPdfFont(doc: jsPDF): Promise<string> {
+  const fonts = await loadUnicodeFonts();
+  if (!fonts) return 'helvetica';
+  try {
+    doc.addFileToVFS('LiberationSans-Regular.ttf', fonts.regular);
+    doc.addFont('LiberationSans-Regular.ttf', PDF_FONT_NAME, 'normal');
+    doc.addFileToVFS('LiberationSans-Bold.ttf', fonts.bold);
+    doc.addFont('LiberationSans-Bold.ttf', PDF_FONT_NAME, 'bold');
+    doc.setFont(PDF_FONT_NAME, 'normal');
+    return PDF_FONT_NAME;
+  } catch {
+    return 'helvetica';
+  }
+}
+
+export function isSupportedByLiberationSans(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    const inSupportedBmp =
+      code <= 0x024f || // Basic Latin, Latin-1, Latin Extended A/B
+      (code >= 0x0370 && code <= 0x052f) || // Greek, Cyrillic, Cyrillic Supplement
+      (code >= 0x1e00 && code <= 0x20cf) || // Latin Ext Additional, General Punctuation, Currency
+      (code >= 0x2100 && code <= 0x22ff); // Letterlike & Math Symbols (×, °, ≈, etc.)
+    if (!inSupportedBmp) return false;
+  }
+  return true;
+}
+
+function fitTextToWidth(doc: jsPDF, text: string, maxWidthMm: number): string {
+  const clean = String(text ?? '');
+  if (!clean || maxWidthMm <= 0) return clean;
+  if (doc.getTextWidth(clean) <= maxWidthMm) return clean;
+  const ellipsis = '…';
+  let lo = 0;
+  let hi = clean.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = clean.slice(0, mid).trimEnd() + ellipsis;
+    if (doc.getTextWidth(candidate) <= maxWidthMm) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo <= 0 ? ellipsis : clean.slice(0, lo).trimEnd() + ellipsis;
+}
+
+interface PdfTextStyle {
+  fontFamily: string;
+  fontSizePt: number;
+  fontStyle?: 'normal' | 'bold';
+  colorRgb: [number, number, number];
+  align?: 'left' | 'right' | 'center';
+  maxWidthMm?: number;
+}
+
+function drawCanvasFallbackText(
+  doc: jsPDF,
+  text: string,
+  xMm: number,
+  baselineYMm: number,
+  style: PdfTextStyle
+): boolean {
+  if (typeof document === 'undefined') return false;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+
+  const pxPerMm = 11.811; // ~300 DPI for crisp CJK/emoji raster text
+  const fontSizePx = style.fontSizePt * 0.352778 * pxPerMm;
+  const fontWeight = style.fontStyle === 'bold' ? '700' : '400';
+  const fontDecl = `${fontWeight} ${fontSizePx}px system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif`;
+  ctx.font = fontDecl;
+
+  let displayText = text;
+  if (style.maxWidthMm && style.maxWidthMm > 0) {
+    const maxPx = style.maxWidthMm * pxPerMm;
+    if (ctx.measureText(displayText).width > maxPx) {
+      let lo = 0;
+      let hi = displayText.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const candidate = `${displayText.slice(0, mid).trimEnd()}…`;
+        if (ctx.measureText(candidate).width <= maxPx) {
+          lo = mid;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      displayText = lo <= 0 ? '…' : `${displayText.slice(0, lo).trimEnd()}…`;
+    }
+  }
+
+  const metrics = ctx.measureText(displayText);
+  const padPx = Math.ceil(fontSizePx * 0.15);
+  const textW = Math.max(2, Math.ceil(metrics.width) + padPx * 2);
+  const ascent = metrics.actualBoundingBoxAscent || fontSizePx * 0.82;
+  const descent = metrics.actualBoundingBoxDescent || fontSizePx * 0.24;
+  const textH = Math.max(2, Math.ceil(ascent + descent) + padPx * 2);
+
+  canvas.width = textW;
+  canvas.height = textH;
+  ctx.font = fontDecl;
+  ctx.fillStyle = `rgb(${style.colorRgb[0]}, ${style.colorRgb[1]}, ${style.colorRgb[2]})`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(displayText, padPx, padPx + ascent);
+
+  const widthMm = textW / pxPerMm;
+  const heightMm = textH / pxPerMm;
+  const baselineOffsetMm = (padPx + ascent) / pxPerMm;
+  let drawX = xMm - padPx / pxPerMm;
+  if (style.align === 'right') {
+    drawX = xMm - widthMm + padPx / pxPerMm;
+  } else if (style.align === 'center') {
+    drawX = xMm - widthMm / 2;
+  }
+  const drawY = baselineYMm - baselineOffsetMm;
+
+  doc.addImage(canvas.toDataURL('image/png'), 'PNG', drawX, drawY, widthMm, heightMm, undefined, 'FAST');
+  return true;
+}
+
+function drawPdfText(
+  doc: jsPDF,
+  text: string,
+  xMm: number,
+  baselineYMm: number,
+  style: PdfTextStyle
+) {
+  const value = String(text ?? '');
+  if (!value) return;
+
+  const canUseVector =
+    style.fontFamily === PDF_FONT_NAME
+      ? isSupportedByLiberationSans(value)
+      : /^[\x20-\x7E\u00A0-\u00FF]*$/.test(value);
+
+  if (canUseVector) {
+    doc.setFont(style.fontFamily, style.fontStyle || 'normal');
+    doc.setFontSize(style.fontSizePt);
+    doc.setTextColor(...style.colorRgb);
+    const output = style.maxWidthMm ? fitTextToWidth(doc, value, style.maxWidthMm) : value;
+    doc.text(output, xMm, baselineYMm, { align: style.align || 'left' });
+    return;
+  }
+
+  if (!drawCanvasFallbackText(doc, value, xMm, baselineYMm, style)) {
+    doc.setFont(style.fontFamily, style.fontStyle || 'normal');
+    doc.setFontSize(style.fontSizePt);
+    doc.setTextColor(...style.colorRgb);
+    const output = style.maxWidthMm ? fitTextToWidth(doc, value, style.maxWidthMm) : value;
+    doc.text(output, xMm, baselineYMm, { align: style.align || 'left' });
+  }
+}
+
+export function normalizeDisplayYaw(rotation: FurnitureItem['rotation']): number {
+  const rawYaw = Math.round(normalizeRotation(rotation).y || 0);
+  const shifted = ((((rawYaw + 180) % 360) + 360) % 360) - 180;
+  if (shifted === -180) return 180;
+  return shifted === 0 ? 0 : shifted;
+}
+
+export function sanitizePdfFilename(title: string): string {
+  const slug = String(title || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-|-$/g, '');
+  return `${slug || 'furniture-design-layout'}.pdf`;
+}
+
 interface TableColumn {
   label: string;
   width: number;
@@ -118,6 +328,7 @@ interface TableColumn {
 
 const drawTableHeader = (
   doc: jsPDF,
+  fontFamily: string,
   columns: TableColumn[],
   startX: number,
   y: number,
@@ -127,14 +338,18 @@ const drawTableHeader = (
   const totalWidth = columns.reduce((sum, col) => sum + col.width, 0);
   doc.setFillColor(...fill);
   doc.rect(startX, y, totalWidth, height, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
 
   let cx = startX;
   for (const col of columns) {
-    const textX = col.align === 'right' ? cx + col.width - 2.5 : cx + 2.5;
-    doc.text(col.label, textX, y + height * 0.66, { align: col.align || 'left' });
+    const textX = col.align === 'right' ? cx + col.width - 2.2 : cx + 2.2;
+    drawPdfText(doc, col.label, textX, y + height * 0.67, {
+      fontFamily,
+      fontSizePt: 8,
+      fontStyle: 'bold',
+      colorRgb: [255, 255, 255],
+      align: col.align || 'left',
+      maxWidthMm: col.width - 4.4,
+    });
     cx += col.width;
   }
 };
@@ -152,6 +367,8 @@ export interface ExportPDFParams {
   includeRooms?: boolean;
   includeFurniture?: boolean;
   capturedImage?: CapturedLayoutImage | null;
+  locale?: LocaleCode;
+  translate?: (key: TranslationKey, params?: Record<string, string | number>) => string;
 }
 
 export const exportLayoutPDF = async ({
@@ -162,75 +379,235 @@ export const exportLayoutPDF = async ({
   lightingMode,
   shadowsEnabled,
   totalPrice,
-  title = 'Furniture Design Layout',
+  title,
   orientation = 'landscape',
   includeRooms = true,
   includeFurniture = true,
   capturedImage = null,
+  locale: localeOverride,
+  translate,
 }: ExportPDFParams): Promise<string> => {
+  const i18nState = useI18n.getState();
+  const locale = localeOverride ?? i18nState.locale;
+  const t = translate ?? ((key: TranslationKey, params?: Record<string, string | number>) => translateI18n(locale, key, params));
+
   const [{ jsPDF: JsPDFCtor }, image] = await Promise.all([
     import('jspdf'),
     capturedImage ? Promise.resolve(capturedImage) : captureLayoutImage({ viewMode, bounds, scale: 2 }),
   ]);
+
   const doc = new JsPDFCtor({
     orientation: orientation === 'portrait' ? 'portrait' : 'landscape',
     unit: 'mm',
     format: 'a4',
   });
 
+  const fontFamily = await registerPdfFont(doc);
+  const resolvedTitle = String(title || '').trim() || t('app.printLayoutDefaultTitle');
+
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 14;
+  const margin = 12;
   const contentWidth = pageWidth - margin * 2;
-  const footerReserve = 12;
-  const dateText = new Date().toLocaleString();
+  const footerReserve = 10;
+  const dateText = new Date().toLocaleString(locale);
 
-  doc.setFillColor(33, 37, 41);
-  doc.rect(0, 0, pageWidth, 22, 'F');
-  doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(15);
-  doc.text(String(title || 'Furniture Design Layout').trim(), margin, 10.5);
+  // Header band
+  doc.setFillColor(24, 31, 42);
+  doc.rect(0, 0, pageWidth, 19.5, 'F');
+  drawPdfText(doc, resolvedTitle, margin, 9, {
+    fontFamily,
+    fontSizePt: 14,
+    fontStyle: 'bold',
+    colorRgb: [255, 255, 255],
+    maxWidthMm: contentWidth,
+  });
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.setTextColor(210, 216, 222);
   const metaParts = [
-    `Generated: ${dateText}`,
-    `View: ${viewMode === '3d' ? '3D Perspective' : '2D Floor Plan'}`,
-    `Lighting: ${lightingMode === 'evening' ? 'Evening' : 'Day'}`,
-    `Shadows: ${shadowsEnabled ? 'On' : 'Off'}`,
-    `Rooms: ${rooms.length}`,
-    `Items: ${furniture.length}`,
+    `${t('print.generated')}: ${dateText}`,
+    `${viewMode === '3d' ? t('app.view3d') : t('app.view2d')}`,
+    `${lightingMode === 'evening' ? t('editor.evening') : t('editor.day')}`,
+    `${shadowsEnabled ? t('editor.shadows') : t('editor.noShadows')}`,
+    `${rooms.length} ${t('editor.room').toLowerCase()}`,
+    `${t('print.items')}: ${furniture.length}`,
   ];
-  doc.text(metaParts.join('   |   '), margin, 17);
+  drawPdfText(doc, metaParts.join('   ·   '), margin, 15.2, {
+    fontFamily,
+    fontSizePt: 8,
+    fontStyle: 'normal',
+    colorRgb: [203, 213, 225],
+    maxWidthMm: contentWidth,
+  });
 
-  let cursorY = 28;
-
-  const hasTablesBelow = includeRooms || (includeFurniture && furniture.length > 0);
-  const maxImgHeight = hasTablesBelow
-    ? (orientation === 'portrait' ? 120 : 102)
-    : pageHeight - cursorY - footerReserve - 4;
-  const maxImgWidth = contentWidth - 4;
+  let cursorY = 24.5;
+  const hasTablesBelow = (includeRooms && rooms.length > 0) || includeFurniture;
   const imgAspect = image.width / Math.max(1, image.height);
-  let drawW = maxImgWidth;
-  let drawH = drawW / imgAspect;
-  if (drawH > maxImgHeight) {
-    drawH = maxImgHeight;
-    drawW = drawH * imgAspect;
+  const rowH = 6.0;
+
+  const drawRoomsTable = (startX: number, startY: number, tableW: number): number => {
+    let y = startY;
+    drawPdfText(doc, t('print.roomsSummary'), startX, y + 3, {
+      fontFamily,
+      fontSizePt: 10,
+      fontStyle: 'bold',
+      colorRgb: [15, 23, 42],
+      maxWidthMm: tableW,
+    });
+    y += 5.2;
+
+    const roomCols: TableColumn[] = [
+      { label: t('print.room'), width: tableW * 0.34, align: 'left' },
+      { label: t('print.dimensionsWDH'), width: tableW * 0.36, align: 'left' },
+      { label: t('print.floorArea'), width: tableW * 0.17, align: 'right' },
+      { label: t('print.items'), width: tableW * 0.13, align: 'right' },
+    ];
+    drawTableHeader(doc, fontFamily, roomCols, startX, y, rowH, [51, 65, 85]);
+    y += rowH;
+
+    rooms.forEach((room, idx) => {
+      if (y + rowH > pageHeight - footerReserve) {
+        doc.addPage();
+        y = margin;
+        drawTableHeader(doc, fontFamily, roomCols, startX, y, rowH, [51, 65, 85]);
+        y += rowH;
+      }
+      if (idx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(startX, y, tableW, rowH, 'F');
+      }
+      doc.setDrawColor(226, 232, 240);
+      doc.line(startX, y + rowH, startX + tableW, y + rowH);
+
+      const roomItems = furniture.filter((item) => {
+        const cx = item.x + item.width / 2;
+        const cy = item.y + item.depth / 2;
+        return cx >= room.x && cx <= room.x + room.width && cy >= room.y && cy <= room.y + room.depth;
+      }).length;
+
+      const values = [
+        room.name || `${t('print.room')} ${idx + 1}`,
+        `${room.width} × ${room.depth} × ${room.height} cm`,
+        `${formatAreaM2(room)} m²`,
+        String(roomItems),
+      ];
+      let cx = startX;
+      roomCols.forEach((col, ci) => {
+        const textX = col.align === 'right' ? cx + col.width - 2.2 : cx + 2.2;
+        drawPdfText(doc, values[ci], textX, y + rowH * 0.67, {
+          fontFamily,
+          fontSizePt: 8,
+          fontStyle: 'normal',
+          colorRgb: [30, 41, 59],
+          align: col.align || 'left',
+          maxWidthMm: col.width - 4.4,
+        });
+        cx += col.width;
+      });
+      y += rowH;
+    });
+
+    return y;
+  };
+
+  // Use a balanced 2-column hero block on landscape when the layout snapshot is relatively square/tall
+  // and rooms summary is visible, avoiding huge empty side margins and fitting typical schedules on Page 1.
+  const useSideBySideHero =
+    orientation === 'landscape' &&
+    includeRooms &&
+    rooms.length > 0 &&
+    rooms.length <= 7 &&
+    imgAspect < 1.55;
+
+  if (useSideBySideHero) {
+    const leftColW = 114;
+    const colGap = 6;
+    const rightColX = margin + leftColW + colGap;
+    const rightColW = contentWidth - leftColW - colGap;
+    const maxImgH = includeFurniture ? 82 : pageHeight - cursorY - footerReserve - 6;
+
+    const maxInnerW = leftColW - 4;
+    let drawW = maxInnerW;
+    let drawH = drawW / imgAspect;
+    if (drawH > maxImgH) {
+      drawH = maxImgH;
+      drawW = drawH * imgAspect;
+    }
+    const frameH = drawH + 4;
+    const imgX = margin + (leftColW - drawW) / 2;
+    const imgY = cursorY + 2;
+
+    doc.setDrawColor(214, 220, 228);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(margin, cursorY, leftColW, frameH, 2, 2, 'FD');
+    doc.addImage(image.dataUrl, 'PNG', imgX, imgY, drawW, drawH, undefined, 'FAST');
+
+    let rightY = drawRoomsTable(rightColX, cursorY, rightColW);
+
+    // Compact summary card underneath the rooms table inside the right column
+    const totalArea = rooms.reduce((acc, r) => acc + ((Number(r.width) || 0) * (Number(r.depth) || 0)) / 10000, 0);
+    if (rightY + 18 <= cursorY + frameH + 8) {
+      rightY += 5;
+      doc.setFillColor(241, 245, 249);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(rightColX, rightY, rightColW, 13, 1.5, 1.5, 'FD');
+
+      const thirdW = rightColW / 3;
+      const stats = [
+        { label: t('print.floorArea'), value: `${totalArea.toFixed(2)} m²` },
+        { label: t('print.items'), value: String(furniture.length) },
+        { label: t('print.total'), value: `$${(Number(totalPrice) || 0).toFixed(2)}` },
+      ];
+      stats.forEach((stat, si) => {
+        const sx = rightColX + si * thirdW + 3;
+        drawPdfText(doc, stat.label, sx, rightY + 4.8, {
+          fontFamily,
+          fontSizePt: 7,
+          fontStyle: 'normal',
+          colorRgb: [100, 116, 139],
+          maxWidthMm: thirdW - 5,
+        });
+        drawPdfText(doc, stat.value, sx, rightY + 10.2, {
+          fontFamily,
+          fontSizePt: 9.5,
+          fontStyle: 'bold',
+          colorRgb: [15, 23, 42],
+          maxWidthMm: thirdW - 5,
+        });
+      });
+      rightY += 13;
+    }
+
+    cursorY = Math.max(cursorY + frameH, rightY) + 6;
+  } else {
+    const maxImgHeight = hasTablesBelow
+      ? (orientation === 'portrait' ? 105 : 88)
+      : pageHeight - cursorY - footerReserve - 4;
+    const maxImgWidth = contentWidth - 4;
+    let drawW = maxImgWidth;
+    let drawH = drawW / imgAspect;
+    if (drawH > maxImgHeight) {
+      drawH = maxImgHeight;
+      drawW = drawH * imgAspect;
+    }
+    const frameH = drawH + 4;
+    const imgX = margin + (contentWidth - drawW) / 2;
+    const imgY = cursorY + 2;
+
+    doc.setDrawColor(214, 220, 228);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(margin, cursorY, contentWidth, frameH, 2, 2, 'FD');
+    doc.addImage(image.dataUrl, 'PNG', imgX, imgY, drawW, drawH, undefined, 'FAST');
+
+    cursorY += frameH + 6;
+
+    if (includeRooms && rooms.length > 0) {
+      if (cursorY + 20 > pageHeight - footerReserve) {
+        doc.addPage();
+        cursorY = margin;
+      }
+      cursorY = drawRoomsTable(margin, cursorY, contentWidth) + 6;
+    }
   }
-  const frameX = margin;
-  const frameY = cursorY;
-  const frameH = drawH + 4;
-  const imgX = frameX + (contentWidth - drawW) / 2;
-  const imgY = frameY + 2;
-
-  doc.setDrawColor(210, 216, 222);
-  doc.setFillColor(248, 249, 250);
-  doc.roundedRect(frameX, frameY, contentWidth, frameH, 2, 2, 'FD');
-  doc.addImage(image.dataUrl, 'PNG', imgX, imgY, drawW, drawH, undefined, 'FAST');
-
-  cursorY = frameY + frameH + 7;
 
   const ensureSpace = (needed: number) => {
     if (cursorY + needed > pageHeight - footerReserve) {
@@ -239,118 +616,59 @@ export const exportLayoutPDF = async ({
     }
   };
 
-  if (includeRooms && rooms.length > 0) {
-    ensureSpace(24);
-    doc.setTextColor(33, 37, 41);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.text('Rooms Summary', margin, cursorY);
-    cursorY += 3;
-
-    const roomCols: TableColumn[] = [
-      { label: 'Room', width: contentWidth * 0.36, align: 'left' },
-      { label: 'Width × Depth × Height', width: contentWidth * 0.34, align: 'left' },
-      { label: 'Floor Area', width: contentWidth * 0.16, align: 'right' },
-      { label: 'Items', width: contentWidth * 0.14, align: 'right' },
-    ];
-    const rowH = 6.5;
-    drawTableHeader(doc, roomCols, margin, cursorY, rowH, [52, 58, 64]);
-    cursorY += rowH;
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
-    rooms.forEach((room, idx) => {
-      if (cursorY + rowH > pageHeight - footerReserve) {
-        doc.addPage();
-        cursorY = margin;
-        drawTableHeader(doc, roomCols, margin, cursorY, rowH, [52, 58, 64]);
-        cursorY += rowH;
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(8.5);
-      }
-      if (idx % 2 === 1) {
-        doc.setFillColor(246, 248, 250);
-        doc.rect(margin, cursorY, contentWidth, rowH, 'F');
-      }
-      doc.setDrawColor(228, 232, 236);
-      doc.line(margin, cursorY + rowH, margin + contentWidth, cursorY + rowH);
-      doc.setTextColor(33, 37, 41);
-
-      const roomItems = furniture.filter((item) => {
-        const cx = item.x + item.width / 2;
-        const cy = item.y + item.depth / 2;
-        return cx >= room.x && cx <= room.x + room.width && cy >= room.y && cy <= room.y + room.depth;
-      }).length;
-
-      let cx = margin;
-      const values = [
-        room.name || `Room ${idx + 1}`,
-        `${room.width} × ${room.depth} × ${room.height} cm`,
-        `${formatAreaM2(room)} m²`,
-        String(roomItems),
-      ];
-      roomCols.forEach((col, ci) => {
-        const textX = col.align === 'right' ? cx + col.width - 2.5 : cx + 2.5;
-        doc.text(values[ci], textX, cursorY + rowH * 0.66, { align: col.align || 'left' });
-        cx += col.width;
-      });
-      cursorY += rowH;
-    });
-
-    cursorY += 6;
-  }
-
   if (includeFurniture) {
-    ensureSpace(24);
-    doc.setTextColor(33, 37, 41);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10.5);
-    doc.text('Furniture Schedule', margin, cursorY);
-    cursorY += 3;
+    ensureSpace(20);
+    drawPdfText(doc, t('print.furnitureSchedule'), margin, cursorY + 2.5, {
+      fontFamily,
+      fontSizePt: 10,
+      fontStyle: 'bold',
+      colorRgb: [15, 23, 42],
+      maxWidthMm: contentWidth,
+    });
+    cursorY += 4.5;
 
     if (furniture.length === 0) {
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(8.5);
-      doc.setTextColor(108, 117, 125);
-      doc.text('No furniture items placed in the layout.', margin, cursorY + 5);
+      drawPdfText(doc, t('print.noFurniture'), margin, cursorY + 4.5, {
+        fontFamily,
+        fontSizePt: 8.5,
+        fontStyle: 'normal',
+        colorRgb: [100, 116, 139],
+        maxWidthMm: contentWidth,
+      });
       cursorY += 10;
     } else {
       const cols: TableColumn[] = [
-        { label: '#', width: contentWidth * 0.06, align: 'left' },
-        { label: 'Item', width: contentWidth * 0.28, align: 'left' },
-        { label: 'Dimensions (W × D × H)', width: contentWidth * 0.26, align: 'left' },
-        { label: 'Position (X, Y)', width: contentWidth * 0.16, align: 'left' },
-        { label: 'Rotation', width: contentWidth * 0.10, align: 'right' },
-        { label: 'Price', width: contentWidth * 0.14, align: 'right' },
+        { label: '#', width: contentWidth * 0.05, align: 'left' },
+        { label: t('print.item'), width: contentWidth * 0.30, align: 'left' },
+        { label: t('print.dimensionsWDH'), width: contentWidth * 0.25, align: 'left' },
+        { label: t('print.positionXY'), width: contentWidth * 0.16, align: 'left' },
+        { label: t('print.rotation'), width: contentWidth * 0.10, align: 'right' },
+        { label: t('print.price'), width: contentWidth * 0.14, align: 'right' },
       ];
-      const rowH = 6.5;
-      drawTableHeader(doc, cols, margin, cursorY, rowH, [13, 110, 253]);
+      drawTableHeader(doc, fontFamily, cols, margin, cursorY, rowH, [37, 99, 235]);
       cursorY += rowH;
 
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.5);
       furniture.forEach((item, idx) => {
         if (cursorY + rowH > pageHeight - footerReserve) {
           doc.addPage();
           cursorY = margin;
-          drawTableHeader(doc, cols, margin, cursorY, rowH, [13, 110, 253]);
+          drawTableHeader(doc, fontFamily, cols, margin, cursorY, rowH, [37, 99, 235]);
           cursorY += rowH;
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(8.5);
         }
         if (idx % 2 === 1) {
-          doc.setFillColor(246, 248, 250);
+          doc.setFillColor(248, 250, 252);
           doc.rect(margin, cursorY, contentWidth, rowH, 'F');
         }
-        doc.setDrawColor(228, 232, 236);
+        doc.setDrawColor(226, 232, 240);
         doc.line(margin, cursorY + rowH, margin + contentWidth, cursorY + rowH);
-        doc.setTextColor(33, 37, 41);
 
-        const yaw = Math.round(normalizeRotation(item.rotation).y || 0);
+        const yaw = normalizeDisplayYaw(item.rotation);
         const price = Number(item.price) || 0;
+        const rawItemName = item.name || item.type || t('print.item');
+        const localizedItemName = translateCatalogItemName(locale, rawItemName);
         const values = [
           String(idx + 1),
-          String(item.name || item.type || 'Item').slice(0, 34),
+          localizedItemName,
           `${item.width} × ${item.depth} × ${item.height} cm`,
           `${Math.round(item.x)}, ${Math.round(item.y)} cm`,
           `${yaw}°`,
@@ -358,50 +676,61 @@ export const exportLayoutPDF = async ({
         ];
         let cx = margin;
         cols.forEach((col, ci) => {
-          const textX = col.align === 'right' ? cx + col.width - 2.5 : cx + 2.5;
-          doc.text(values[ci], textX, cursorY + rowH * 0.66, { align: col.align || 'left' });
+          const textX = col.align === 'right' ? cx + col.width - 2.2 : cx + 2.2;
+          drawPdfText(doc, values[ci], textX, cursorY + rowH * 0.67, {
+            fontFamily,
+            fontSizePt: 8,
+            fontStyle: 'normal',
+            colorRgb: [30, 41, 59],
+            align: col.align || 'left',
+            maxWidthMm: col.width - 4.4,
+          });
           cx += col.width;
         });
         cursorY += rowH;
       });
 
       ensureSpace(rowH + 2);
-      doc.setFillColor(233, 236, 239);
-      doc.rect(margin, cursorY, contentWidth, rowH + 0.8, 'F');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
-      doc.setTextColor(33, 37, 41);
-      doc.text('Total', margin + 2.5, cursorY + (rowH + 0.8) * 0.66);
-      doc.text(
+      const totalH = rowH + 0.8;
+      doc.setFillColor(233, 238, 244);
+      doc.rect(margin, cursorY, contentWidth, totalH, 'F');
+      drawPdfText(doc, t('print.total'), margin + 2.2, cursorY + totalH * 0.67, {
+        fontFamily,
+        fontSizePt: 8.5,
+        fontStyle: 'bold',
+        colorRgb: [15, 23, 42],
+        maxWidthMm: contentWidth * 0.5,
+      });
+      drawPdfText(
+        doc,
         `$${(Number(totalPrice) || 0).toFixed(2)}`,
-        margin + contentWidth - 2.5,
-        cursorY + (rowH + 0.8) * 0.66,
-        { align: 'right' }
+        margin + contentWidth - 2.2,
+        cursorY + totalH * 0.67,
+        {
+          fontFamily,
+          fontSizePt: 8.5,
+          fontStyle: 'bold',
+          colorRgb: [15, 23, 42],
+          align: 'right',
+        }
       );
-      cursorY += rowH + 4;
+      cursorY += totalH + 3;
     }
   }
 
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p += 1) {
     doc.setPage(p);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(134, 142, 150);
-    doc.text(
-      `Furniture Designer  ·  Page ${p} of ${totalPages}`,
-      pageWidth / 2,
-      pageHeight - 6,
-      { align: 'center' }
-    );
+    drawPdfText(doc, `${t('app.title')}  ·  ${p} / ${totalPages}`, pageWidth / 2, pageHeight - 5.2, {
+      fontFamily,
+      fontSizePt: 7.5,
+      fontStyle: 'normal',
+      colorRgb: [148, 163, 184],
+      align: 'center',
+    });
   }
 
-  const slug = String(title || 'furniture-design-layout')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || 'furniture-design-layout';
-  const filename = `${slug}.pdf`;
+  const filename = sanitizePdfFilename(resolvedTitle);
   doc.save(filename);
   return filename;
 };

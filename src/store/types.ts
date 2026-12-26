@@ -103,6 +103,7 @@ export interface StoreState {
   gridSize: number;
   showDimensions: boolean;
   showErgonomics: boolean;
+  animateSelection: boolean;
   activeSnapGuides: SnapGuide[];
   walkthroughMode: boolean;
   eyeHeight: number;
@@ -156,6 +157,7 @@ export interface StoreState {
   setSmartSnap: (enabled: boolean) => void;
   setShowDimensions: (enabled: boolean) => void;
   setShowErgonomics: (enabled: boolean) => void;
+  setAnimateSelection: (enabled: boolean) => void;
   setActiveSnapGuides: (guides: SnapGuide[]) => void;
   setGridSize: (size: number) => void;
   setWalkthroughMode: (enabled: boolean) => void;

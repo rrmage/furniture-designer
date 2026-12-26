@@ -57,11 +57,39 @@ export function FurnitureLayer2D({
           }
         }
 
-        const isGlassPart = item.type === 'glass-partition';
+        const isGlassPart = item.type === 'glass-partition' || item.type === 'shower-cabin';
         const isSlatPart = item.type === 'slat-partition';
         const isNarrowPart = isPartitionItem(item);
         const isCustomModel = item.type === 'custom-model';
+        const isCircular2D =
+          item.type === 'round-table' ||
+          item.type === 'round-rug' ||
+          item.type === 'pouf' ||
+          item.type === 'plant' ||
+          item.type === 'tall-plant' ||
+          item.type === 'vase' ||
+          item.type === 'floor-lamp' ||
+          item.type === 'tripod-lamp' ||
+          item.type === 'table-lamp' ||
+          item.type === 'chandelier' ||
+          item.type === 'coat-rack' ||
+          item.type === 'bar-stool' ||
+          item.type === 'oval-table';
         const textColor = isGlassPart ? '#1e293b' : getContrastColor(itemFill);
+        const strokeHex = isColliding
+          ? '#dc3545'
+          : isPending
+            ? '#fd7e14'
+            : isSelected
+              ? '#0d6efd'
+              : isGlassPart
+                ? (item.color || '#2b3036')
+                : '#334155';
+        const strokeW = isColliding ? 4 : isPending ? 4 : isSelected ? 3 : (isGlassPart ? 2.2 : 1.2);
+        const dash = isColliding ? '7 3' : isPending ? '8 4' : undefined;
+        const shadowFilter = shadowsEnabled && !isNarrowPart
+          ? (isEvening ? 'url(#furnitureShadowEvening)' : 'url(#furnitureShadowDay)')
+          : undefined;
 
         return (
           <g
@@ -73,21 +101,93 @@ export function FurnitureLayer2D({
             onClick={(e) => onItemClick(e, item)}
             style={{ cursor: 'pointer' }}
           >
-            <rect
-              x="0"
-              y="0"
-              width={item.width}
-              height={item.depth}
-              fill={isGlassPart ? '#d4ecf9' : itemFill}
-              fillOpacity={isGlassPart ? 0.72 : 1}
-              stroke={isColliding ? '#dc3545' : isPending ? '#fd7e14' : isSelected ? '#0d6efd' : (isGlassPart ? (item.color || '#2b3036') : '#334155')}
-              strokeWidth={isColliding ? 4 : isPending ? 4 : isSelected ? 3 : (isGlassPart ? 2.2 : 1.2)}
-              strokeDasharray={isColliding ? '7 3' : isPending ? '8 4' : undefined}
-              strokeLinejoin="round"
-              rx={isNarrowPart ? 1.5 : 4}
-              filter={shadowsEnabled && !isNarrowPart ? (isEvening ? 'url(#furnitureShadowEvening)' : 'url(#furnitureShadowDay)') : undefined}
-              onPointerDown={(e) => onItemPointerDown(e, item)}
-            />
+            {isCircular2D ? (
+              <ellipse
+                cx={item.width / 2}
+                cy={item.depth / 2}
+                rx={item.width / 2}
+                ry={item.depth / 2}
+                fill={itemFill}
+                stroke={strokeHex}
+                strokeWidth={strokeW}
+                strokeDasharray={dash}
+                filter={shadowFilter}
+                onPointerDown={(e) => onItemPointerDown(e, item)}
+              />
+            ) : (
+              <rect
+                x="0"
+                y="0"
+                width={item.width}
+                height={item.depth}
+                fill={isGlassPart ? '#d4ecf9' : itemFill}
+                fillOpacity={isGlassPart ? 0.62 : 1}
+                stroke={strokeHex}
+                strokeWidth={strokeW}
+                strokeDasharray={dash}
+                strokeLinejoin="round"
+                rx={item.type === 'bathtub' ? 14 : item.type === 'pet-bed' ? 12 : isNarrowPart ? 1.5 : 4}
+                filter={shadowFilter}
+                onPointerDown={(e) => onItemPointerDown(e, item)}
+              />
+            )}
+
+            {item.type === 'stove' && (
+              <g pointerEvents="none" opacity={0.65}>
+                {[
+                  [item.width * 0.28, item.depth * 0.3],
+                  [item.width * 0.72, item.depth * 0.3],
+                  [item.width * 0.28, item.depth * 0.7],
+                  [item.width * 0.72, item.depth * 0.7],
+                ].map(([cx, cy], idx) => (
+                  <circle key={idx} cx={cx} cy={cy} r={Math.min(item.width, item.depth) * 0.14} fill="none" stroke={textColor} strokeWidth={1.6} />
+                ))}
+              </g>
+            )}
+
+            {(item.type === 'kitchen-sink' || item.type === 'bathroom-vanity') && (
+              <rect
+                x={item.width * 0.22}
+                y={item.depth * 0.18}
+                width={item.width * 0.56}
+                height={item.depth * 0.64}
+                rx={5}
+                fill="none"
+                stroke={textColor}
+                strokeOpacity={0.55}
+                strokeWidth={1.4}
+                pointerEvents="none"
+              />
+            )}
+
+            {item.type === 'bathtub' && (
+              <rect
+                x={8}
+                y={8}
+                width={Math.max(8, item.width - 16)}
+                height={Math.max(8, item.depth - 16)}
+                rx={12}
+                fill="#e0f2fe"
+                fillOpacity={0.55}
+                stroke="#64748b"
+                strokeWidth={1.2}
+                pointerEvents="none"
+              />
+            )}
+
+            {item.type === 'piano' && (
+              <rect
+                x={item.width * 0.06}
+                y={item.depth * 0.66}
+                width={item.width * 0.88}
+                height={item.depth * 0.26}
+                rx={1}
+                fill="#f8fafc"
+                stroke="#334155"
+                strokeWidth={1}
+                pointerEvents="none"
+              />
+            )}
 
             {isSlatPart && (
               <g pointerEvents="none">

@@ -123,7 +123,7 @@ function App() {
   const [showLayouts, setShowLayouts] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [savedLayoutsCount, setSavedLayoutsCount] = useState(0);
-  const [printTitle, setPrintTitle] = useState('Furniture Design Layout');
+  const [printTitle, setPrintTitle] = useState('');
   const [printOrientation, setPrintOrientation] = useState<'landscape' | 'portrait'>('landscape');
   const [printIncludeRooms, setPrintIncludeRooms] = useState(true);
   const [printIncludeFurniture, setPrintIncludeFurniture] = useState(true);
@@ -376,7 +376,7 @@ function App() {
         lightingMode,
         shadowsEnabled,
         totalPrice,
-        title: printTitle,
+        title: printTitle.trim() || t('app.printLayoutDefaultTitle'),
         orientation: printOrientation,
         includeRooms: printIncludeRooms,
         includeFurniture: printIncludeFurniture,

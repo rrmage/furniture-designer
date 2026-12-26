@@ -143,6 +143,8 @@ export const de: TranslationDict = {
   'sidebar.tip3': 'Bearbeitungsmodus aktivieren für direktes Ziehen in 3D',
   'sidebar.tip4': 'Änderungen werden lokal in IndexedDB gespeichert',
   'sidebar.partsCount': '{parts} Teile · {fasteners} Beschl.',
+  'sidebar.searchCatalog': 'Möbel & Dekor suchen…',
+  'sidebar.noCatalogMatches': 'Keine Treffer für „{query}“.',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': 'Türen, Fenster & Wände',
@@ -150,6 +152,9 @@ export const de: TranslationDict = {
   'cat.Tables': 'Tische',
   'cat.Storage': 'Stauraum',
   'cat.Beds': 'Betten',
+  'cat.Kitchen': 'Küche',
+  'cat.Bathroom': 'Bad',
+  'cat.Lighting': 'Beleuchtung',
   'cat.Decor': 'Dekoration',
 
   // Palette & Surfaces
@@ -184,6 +189,7 @@ export const de: TranslationDict = {
   'inspector.smartSnap': 'Intelligentes Einrasten',
   'inspector.dimensionLabels': 'Maße bei Auswahl anzeigen',
   'inspector.ergoOverlay': 'Ergonomie-Overlay',
+  'inspector.animateSelection': 'Auswahl in 3D animieren',
   'inspector.noSelection': 'Nichts ausgewählt',
   'inspector.noSelectionHint': 'Klicken Sie auf ein Möbelstück, eine Tür, ein Fenster oder eine Trennwand.',
   'inspector.group': 'Gruppe',

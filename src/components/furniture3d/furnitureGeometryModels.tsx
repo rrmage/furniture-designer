@@ -1,19 +1,13 @@
 import { type ReactElement } from 'react';
 import { type ThreeEvent } from '@react-three/fiber';
 import { Edges } from '@react-three/drei';
-import type { FurnitureItem, LightingMode } from '../../types/domain';
 import { PartitionFurnitureMesh } from './SolidPartitionMesh';
+import { renderModelBox, type FurnitureModelContext } from './modelPrimitives';
+import { renderExpandedFurnitureModel } from './coreCatalogModels';
+import { renderKitchenBathModel } from './kitchenBathModels';
+import { renderDecorLightingModel } from './decorLightingModels';
 
-export interface FurnitureModelContext {
-  item: FurnitureItem;
-  mainMaterial: ReactElement;
-  isRealistic: boolean;
-  isColliding: boolean;
-  hovered: boolean;
-  isSelected: boolean;
-  lightingMode: LightingMode;
-  onPointerDown: (e: ThreeEvent<PointerEvent>) => void;
-}
+export type { FurnitureModelContext };
 
 const renderBox = (
   key: string,
@@ -701,7 +695,7 @@ export function renderFurnitureGeometry(ctx: FurnitureModelContext) {
     case 'bunk-bed':
       return renderBunkBed(ctx, isRealistic);
     case 'rug':
-      return renderBox('rug', [0, Math.max(1, item.height || 2) / 2 + 0.2, 0], [item.width, Math.max(1, item.height || 2), item.depth], mainMaterial, edges, onPointerDown);
+      return renderModelBox('rug', [0, Math.max(1, item.height || 2) / 2 + 0.2, 0], [item.width, Math.max(1, item.height || 2), item.depth], mainMaterial, edges, onPointerDown);
     case 'floor-lamp':
       return renderFloorLamp(ctx, isRealistic);
     case 'plant':
@@ -722,12 +716,19 @@ export function renderFurnitureGeometry(ctx: FurnitureModelContext) {
         />
       );
 
-    default:
+    default: {
+      const expanded = renderExpandedFurnitureModel(ctx);
+      if (expanded) return expanded;
+      const kitchenBath = renderKitchenBathModel(ctx);
+      if (kitchenBath) return kitchenBath;
+      const decorLighting = renderDecorLightingModel(ctx);
+      if (decorLighting) return decorLighting;
       return (
         <mesh onPointerDown={onPointerDown} position={[0, item.height / 2, 0]} castShadow receiveShadow>
           <boxGeometry args={[item.width, item.height, item.depth]} />
           {mainMaterial}
         </mesh>
       );
+    }
   }
 }

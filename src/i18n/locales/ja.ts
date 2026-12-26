@@ -143,6 +143,8 @@ export const ja: TranslationDict = {
   'sidebar.tip3': '編集モードで 3D 上を直接ドラッグ可能',
   'sidebar.tip4': '変更はローカルの IndexedDB に自動保存',
   'sidebar.partsCount': '{parts} 部材 · {fasteners} 金具',
+  'sidebar.searchCatalog': '家具・装飾を検索…',
+  'sidebar.noCatalogMatches': '「{query}」に一致する項目はありません。',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': 'ドア・窓・壁',
@@ -150,6 +152,9 @@ export const ja: TranslationDict = {
   'cat.Tables': 'テーブル',
   'cat.Storage': '収納',
   'cat.Beds': 'ベッド',
+  'cat.Kitchen': 'キッチン',
+  'cat.Bathroom': 'バス・洗面',
+  'cat.Lighting': '照明',
   'cat.Decor': '装飾',
 
   // Palette & Surfaces
@@ -184,6 +189,7 @@ export const ja: TranslationDict = {
   'inspector.smartSnap': 'スマートスナップ（壁・家具）',
   'inspector.dimensionLabels': '選択時に寸法を表示',
   'inspector.ergoOverlay': '動線チェック表示',
+  'inspector.animateSelection': '3Dで選択オブジェクトを揺らす',
   'inspector.noSelection': '未選択',
   'inspector.noSelectionHint': '家具・ドア・窓・間仕切りをクリックすると設定を変更できます。',
   'inspector.group': 'グループ',

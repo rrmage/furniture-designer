@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { renderExpandedFurnitureIcon } from './icons/expandedFurnitureIcons';
 
 const FALLBACK_COLOR = '#8B7355';
 
@@ -614,14 +615,20 @@ function FurnitureIcon({ type, color, size = 44, className = '' }: FurnitureIcon
       break;
 
     case 'cube':
-    default:
-      art = (
-        <>
-          <path d="M24 8 L40 16 V32 L24 40 L8 32 V16 Z" fill={base} {...stroke} />
-          <path d="M8 16 L24 24 L40 16 M24 24 V40" fill="none" {...stroke} />
-        </>
-      );
+    default: {
+      const expandedArt = renderExpandedFurnitureIcon(type, { base, dark, light, stroke, pillow });
+      if (expandedArt) {
+        art = expandedArt;
+      } else {
+        art = (
+          <>
+            <path d="M24 8 L40 16 V32 L24 40 L8 32 V16 Z" fill={base} {...stroke} />
+            <path d="M8 16 L24 24 L40 16 M24 24 V40" fill="none" {...stroke} />
+          </>
+        );
+      }
       break;
+    }
   }
 
   return (

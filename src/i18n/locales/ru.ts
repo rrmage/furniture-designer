@@ -143,6 +143,8 @@ export const ru: TranslationDict = {
   'sidebar.tip3': 'Включите режим «Правка», чтобы двигать прямо в 3D',
   'sidebar.tip4': 'Изменения автосохраняются локально в IndexedDB',
   'sidebar.partsCount': '{parts} дет. · {fasteners} крепеж.',
+  'sidebar.searchCatalog': 'Поиск мебели и декора…',
+  'sidebar.noCatalogMatches': 'Ничего не найдено по «{query}».',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': 'Двери, окна и стены',
@@ -150,6 +152,9 @@ export const ru: TranslationDict = {
   'cat.Tables': 'Столы',
   'cat.Storage': 'Хранение',
   'cat.Beds': 'Кровати',
+  'cat.Kitchen': 'Кухня',
+  'cat.Bathroom': 'Ванная',
+  'cat.Lighting': 'Освещение',
   'cat.Decor': 'Декор',
 
   // Palette & Surfaces
@@ -184,6 +189,7 @@ export const ru: TranslationDict = {
   'inspector.smartSnap': 'Умные привязки (стены и мебель)',
   'inspector.dimensionLabels': 'Размеры при выделении',
   'inspector.ergoOverlay': 'Оверлей проверки эргономики',
+  'inspector.animateSelection': 'Анимация выбранного объекта в 3D',
   'inspector.noSelection': 'Ничего не выбрано',
   'inspector.noSelectionHint': 'Нажмите на мебель, дверь, окно или перегородку, чтобы изменить параметры.',
   'inspector.group': 'Группа',

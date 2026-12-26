@@ -340,6 +340,9 @@ export function mergePersistedState(
     showErgonomics: typeof persisted.showErgonomics === 'boolean'
       ? persisted.showErgonomics
       : current.showErgonomics,
+    animateSelection: typeof persisted.animateSelection === 'boolean'
+      ? persisted.animateSelection
+      : current.animateSelection,
     activeSnapGuides: [],
     walkthroughMode: false,
     eyeHeight: current.eyeHeight,

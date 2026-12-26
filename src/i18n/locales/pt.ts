@@ -143,6 +143,8 @@ export const pt: TranslationDict = {
   'sidebar.tip3': 'Ative o modo Editar para mover diretamente em 3D',
   'sidebar.tip4': 'Alterações salvas automaticamente no IndexedDB',
   'sidebar.partsCount': '{parts} pçs · {fasteners} fix.',
+  'sidebar.searchCatalog': 'Buscar móveis e decoração…',
+  'sidebar.noCatalogMatches': 'Nada encontrado para “{query}”.',
 
   // Catalog categories
   'cat.Doors, Windows & Walls': 'Portas, janelas e paredes',
@@ -150,6 +152,9 @@ export const pt: TranslationDict = {
   'cat.Tables': 'Mesas',
   'cat.Storage': 'Armazenamento',
   'cat.Beds': 'Camas',
+  'cat.Kitchen': 'Cozinha',
+  'cat.Bathroom': 'Banheiro',
+  'cat.Lighting': 'Iluminação',
   'cat.Decor': 'Decoração',
 
   // Palette & Surfaces
@@ -184,6 +189,7 @@ export const pt: TranslationDict = {
   'inspector.smartSnap': 'Ajuste inteligente (paredes e móveis)',
   'inspector.dimensionLabels': 'Etiquetas de medida na seleção',
   'inspector.ergoOverlay': 'Sobreposição de ergonomia',
+  'inspector.animateSelection': 'Animar seleção em 3D',
   'inspector.noSelection': 'Nenhum item selecionado',
   'inspector.noSelectionHint': 'Clique em um móvel, porta, janela ou divisória para ajustar suas propriedades.',
   'inspector.group': 'Grupo',

@@ -17,6 +17,7 @@ export type EnvironmentSlice = Pick<
   | 'gridSize'
   | 'showDimensions'
   | 'showErgonomics'
+  | 'animateSelection'
   | 'activeSnapGuides'
   | 'walkthroughMode'
   | 'eyeHeight'
@@ -35,6 +36,7 @@ export type EnvironmentSlice = Pick<
   | 'setSmartSnap'
   | 'setShowDimensions'
   | 'setShowErgonomics'
+  | 'setAnimateSelection'
   | 'setActiveSnapGuides'
   | 'setGridSize'
   | 'setWalkthroughMode'
@@ -58,6 +60,7 @@ export const createEnvironmentSlice: StoreSliceCreator<EnvironmentSlice> = (set)
   gridSize: 10,
   showDimensions: true,
   showErgonomics: false,
+  animateSelection: false,
   activeSnapGuides: [],
   walkthroughMode: false,
   eyeHeight: 165,
@@ -134,6 +137,8 @@ export const createEnvironmentSlice: StoreSliceCreator<EnvironmentSlice> = (set)
   setShowDimensions: (enabled) => set({ showDimensions: Boolean(enabled) }),
 
   setShowErgonomics: (enabled) => set({ showErgonomics: Boolean(enabled) }),
+
+  setAnimateSelection: (enabled) => set({ animateSelection: Boolean(enabled) }),
 
   setActiveSnapGuides: (guides) => set({ activeSnapGuides: guides }),
 

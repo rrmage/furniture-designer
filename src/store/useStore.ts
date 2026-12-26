@@ -49,6 +49,7 @@ export const useStore = create<StoreState>()(
         smartSnap: state.smartSnap,
         showDimensions: state.showDimensions,
         showErgonomics: state.showErgonomics,
+        animateSelection: state.animateSelection,
         customBlueprints: state.customBlueprints,
         explodeSettings: state.explodeSettings,
         underlay: state.underlay,
