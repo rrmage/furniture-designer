@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type ThreeEvent, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import type { CustomTextureEntry, FurnitureItem } from '../types/domain';
 import type { BaseboardSegment } from '../utils/architecture';
 import type { InstancedGroup } from '../utils/instancing';
 import { rotationToRadians } from '../utils/rotation';
 import {
-  getCustomTexture,
+  getCustomTexturePBR,
   getItemMaterialName,
-  getMaterialBumpMap,
   getMaterialBumpScale,
-  getMaterialMap,
+  getMaterialTextureSet,
+  subscribeCustomTextureLoad,
 } from '../utils/textures';
 
 interface PartTransform {
@@ -385,7 +386,8 @@ interface InstancedPartMeshProps {
   hoveredId: string | number | null;
   customMap: THREE.Texture | null;
   patternMap: THREE.Texture | null;
-  bumpMap: THREE.CanvasTexture | null;
+  normalMap: THREE.Texture | null;
+  roughnessMap: THREE.Texture | null;
   bumpScale: number;
   onSelect: (id: string | number, e: ThreeEvent<MouseEvent>) => void;
   onHover: (id: string | number | null) => void;
@@ -398,7 +400,8 @@ function InstancedPartMesh({
   hoveredId,
   customMap,
   patternMap,
-  bumpMap,
+  normalMap,
+  roughnessMap,
   bumpScale,
   onSelect,
   onHover,
@@ -535,14 +538,17 @@ function InstancedPartMesh({
         onPointerOut={handlePointerOut}
       >
         {part.useMainMaterial ? (
-          <meshStandardMaterial
+          <meshPhysicalMaterial
             key={matKey}
             color="#ffffff"
             map={useTexturedMain ? (patternMap || undefined) : undefined}
-            bumpMap={useTexturedMain ? (bumpMap || undefined) : undefined}
-            bumpScale={useTexturedMain ? bumpScale : 0}
+            normalMap={useTexturedMain ? (normalMap || undefined) : undefined}
+            normalScale={new THREE.Vector2(bumpScale * 0.72, bumpScale * 0.72)}
+            roughnessMap={useTexturedMain ? (roughnessMap || undefined) : undefined}
             roughness={isRealistic ? (sample.roughness !== undefined ? sample.roughness : 0.45) : 0.88}
             metalness={isRealistic ? (sample.metalness !== undefined ? sample.metalness : 0) : 0.04}
+            clearcoat={isRealistic ? (sample.textureClearcoat || 0) : 0}
+            clearcoatRoughness={0.16}
             envMapIntensity={isRealistic ? ((sample.metalness || 0) > 0.4 || sample.transparent ? 1.35 : 1.0) : 0}
             transparent={Boolean(sample.transparent)}
             opacity={sample.opacity || 1}
@@ -580,16 +586,33 @@ interface InstancedBatchProps {
 }
 
 function InstancedBatch({ group, isRealistic, hoveredId, customTextures, onSelect, onHover }: InstancedBatchProps) {
+  const [, setTexTick] = useState(0);
   const sample = group.items[0];
   const customTexEntry = sample.customTextureId
     ? customTextures.find((t) => t.id === sample.customTextureId) || null
     : null;
-  const repeat = sample.textureRepeat || 2;
-  const customMap = customTexEntry ? getCustomTexture(customTexEntry.dataUrl, repeat, repeat) : null;
+  useEffect(() => {
+    if (!customTexEntry) return undefined;
+    return subscribeCustomTextureLoad(customTexEntry.dataUrl, () => setTexTick((v) => v + 1));
+  }, [customTexEntry]);
+
+  const repeat = sample.textureRepeat || customTexEntry?.defaultRepeat || 2;
+  const rot = sample.textureRotation ?? 0;
+  const wrap = sample.textureWrapMode ?? customTexEntry?.wrapMode ?? 'repeat';
+  const customPbr = customTexEntry
+    ? getCustomTexturePBR(customTexEntry.dataUrl, repeat, repeat, rot, wrap)
+    : null;
   const materialName = customTexEntry ? null : getItemMaterialName(sample);
-  const patternMap = customMap || (isRealistic ? getMaterialMap(materialName) : null);
-  const bumpMap = customMap ? null : (isRealistic ? getMaterialBumpMap(materialName) : null);
-  const bumpScale = customMap ? 0 : (isRealistic && materialName ? getMaterialBumpScale(materialName) : 0);
+  const matSet = !customTexEntry && isRealistic && materialName
+    ? getMaterialTextureSet(materialName, { repeatX: repeat, repeatY: repeat, rotationDeg: rot, wrapMode: wrap })
+    : null;
+  const customMap = customPbr?.map || null;
+  const patternMap = customMap || matSet?.map || null;
+  const normalMap = isRealistic ? (customPbr?.normalMap || matSet?.normalMap || null) : null;
+  const roughnessMap = isRealistic ? (customPbr?.roughnessMap || matSet?.roughnessMap || null) : null;
+  const bumpScale = isRealistic
+    ? (sample.textureBumpScale ?? (customTexEntry ? (customTexEntry.defaultBumpScale ?? 0.65) : (materialName ? getMaterialBumpScale(materialName) : 0)))
+    : 0;
 
   const parts = useMemo(
     () => getPartSpecs(sample, isRealistic),
@@ -608,7 +631,8 @@ function InstancedBatch({ group, isRealistic, hoveredId, customTextures, onSelec
           hoveredId={hoveredId}
           customMap={customMap}
           patternMap={patternMap}
-          bumpMap={bumpMap}
+          normalMap={normalMap}
+          roughnessMap={roughnessMap}
           bumpScale={bumpScale}
           onSelect={onSelect}
           onHover={onHover}
@@ -623,7 +647,15 @@ interface InstancedFurnitureLayerProps {
 }
 
 export function InstancedFurnitureLayer({ groups }: InstancedFurnitureLayerProps) {
-  const { renderMode, editMode, selectFurniture, toggleSelectFurniture, customTextures } = useStore();
+  const { renderMode, editMode, selectFurniture, toggleSelectFurniture, customTextures } = useStore(
+    useShallow((s) => ({
+      renderMode: s.renderMode,
+      editMode: s.editMode,
+      selectFurniture: s.selectFurniture,
+      toggleSelectFurniture: s.toggleSelectFurniture,
+      customTextures: s.customTextures,
+    }))
+  );
   const { gl } = useThree();
   const [hoveredId, setHoveredId] = useState<string | number | null>(null);
   const isRealistic = renderMode === 'realistic';

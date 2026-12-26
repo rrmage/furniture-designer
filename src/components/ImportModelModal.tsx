@@ -12,19 +12,21 @@ import {
   processUploadedModelFiles,
 } from '../utils/customModels';
 import { formatBytes } from '../utils/idb';
+import { useShallow } from 'zustand/react/shallow';
+import { type TranslationKey, useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import type { CustomModelEntry } from '../types/domain';
 
 interface UnitOption {
   key: 'm' | 'cm' | 'mm';
-  label: string;
+  labelKey: TranslationKey;
   factor: number;
 }
 
 const UNIT_OPTIONS: UnitOption[] = [
-  { key: 'm', label: 'Meters (×100)', factor: 100 },
-  { key: 'cm', label: 'Centimetres (×1)', factor: 1 },
-  { key: 'mm', label: 'Millimetres (×0.1)', factor: 0.1 },
+  { key: 'm', labelKey: 'importModel.unitM', factor: 100 },
+  { key: 'cm', labelKey: 'importModel.unitCm', factor: 1 },
+  { key: 'mm', labelKey: 'importModel.unitMm', factor: 0.1 },
 ];
 
 interface ImportModelModalProps {
@@ -34,7 +36,13 @@ interface ImportModelModalProps {
 }
 
 function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
-  const { addCustomModel, addCustomModelToRoom } = useStore();
+  const t = useI18n((s) => s.t);
+  const { addCustomModel, addCustomModelToRoom } = useStore(
+    useShallow((s) => ({
+      addCustomModel: s.addCustomModel,
+      addCustomModelToRoom: s.addCustomModelToRoom,
+    }))
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [busy, setBusy] = useState(false);
@@ -81,7 +89,7 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
       setHeightCm(result.defaultHeight);
       setPrice(0);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to read 3D model file.');
+      setError(err instanceof Error ? err.message : t('importModel.readError'));
     } finally {
       setBusy(false);
     }
@@ -122,21 +130,21 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
       title={
         <>
           <Box className="h-4 w-4 text-slate-600" />
-          <span>Import 3D Model (.GLB / .GLTF)</span>
+          <span>{t('importModel.title')}</span>
         </>
       }
-      subtitle="Models are packed into your local IndexedDB library and included in 3D & AR exports."
+      subtitle={t('importModel.subtitle')}
       footer={
         <>
-          <StudioButton onClick={onHide}>Cancel</StudioButton>
+          <StudioButton onClick={onHide}>{t('common.cancel')}</StudioButton>
           {parsed && (
             <>
               <StudioButton variant="secondary" onClick={() => handleConfirm(false)}>
-                Save to Catalog
+                {t('importModel.saveToCatalog')}
               </StudioButton>
               <StudioButton variant="primary" onClick={() => handleConfirm(true)}>
                 <Check className="h-3.5 w-3.5" />
-                <span>Save & Place in Room</span>
+                <span>{t('importModel.saveAndPlace')}</span>
               </StudioButton>
             </>
           )}
@@ -164,17 +172,17 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
           {busy ? (
             <>
               <Loader2 className="h-7 w-7 animate-spin text-blue-600" />
-              <p className="text-xs font-medium text-slate-700">Parsing geometry & packing textures…</p>
+              <p className="text-xs font-medium text-slate-700">{t('importModel.parsing')}</p>
             </>
           ) : (
             <>
               <FileUp className="h-7 w-7 text-slate-400" />
               <div className="space-y-0.5">
                 <p className="text-xs font-semibold text-slate-800">
-                  Drop a .GLB file, or select .GLTF + .bin & texture files together
+                  {t('importModel.dropTitle')}
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  Supports Draco compression & embedded PBR textures up to 80 MB
+                  {t('importModel.dropSubtitle')}
                 </p>
               </div>
               <StudioButton
@@ -182,7 +190,7 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
               >
-                Choose File(s)
+                {t('importModel.chooseFiles')}
               </StudioButton>
               <input
                 ref={fileInputRef}
@@ -205,33 +213,38 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
           <div className="space-y-3.5 rounded-lg border border-slate-200 bg-white p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
               <div className="text-[11px] text-slate-600">
-                <span className="font-semibold text-slate-900">{parsed.meshCount}</span>{' '}
-                {parsed.meshCount === 1 ? 'mesh' : 'meshes'} ·{' '}
-                <span className="font-mono">{formatBytes(parsed.sizeBytes)}</span>
-                {parsed.hasTextures ? ' · Textured PBR' : ''}
+                <span className="font-semibold text-slate-900">
+                  {t('importModel.meshesMeta', { count: parsed.meshCount })}
+                </span>{' '}
+                · <span className="font-mono">{formatBytes(parsed.sizeBytes)}</span>
+                {parsed.hasTextures ? ` · ${t('importModel.texturedPbr')}` : ''}
               </div>
               <span className="rounded bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 border border-emerald-200">
-                Ready
+                {t('importModel.ready')}
               </span>
             </div>
 
             <div className="space-y-1">
               <label htmlFor="custom-model-name" className="text-[11px] font-medium text-slate-600">
-                Catalog Name
+                {t('importModel.catalogName')}
               </label>
               <StudioInput
                 id="custom-model-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Oak Dining Chair"
+                placeholder={t('importModel.namePlaceholder')}
               />
             </div>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-600">Source File Units</span>
+                <span className="text-[11px] font-medium text-slate-600">{t('importModel.sourceUnits')}</span>
                 <span className="text-[10px] text-slate-400 font-mono">
-                  Raw {parsed.rawSize.x.toFixed(2)} × {parsed.rawSize.z.toFixed(2)} × {parsed.rawSize.y.toFixed(2)}
+                  {t('importModel.rawSize', {
+                    x: parsed.rawSize.x.toFixed(2),
+                    z: parsed.rawSize.z.toFixed(2),
+                    y: parsed.rawSize.y.toFixed(2),
+                  })}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -242,7 +255,7 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
                     active={unitKey === opt.key}
                     onClick={() => applyUnitFactor(parsed.rawSize, opt.key)}
                   >
-                    {opt.label}
+                    {t(opt.labelKey)}
                   </StudioButton>
                 ))}
               </div>
@@ -250,7 +263,7 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
 
             <div className="grid grid-cols-4 gap-2">
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-500">Width (cm)</label>
+                <label className="text-[11px] text-slate-500">{t('importModel.widthCm')}</label>
                 <StudioInput
                   type="number"
                   min={5}
@@ -261,7 +274,7 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-500">Depth (cm)</label>
+                <label className="text-[11px] text-slate-500">{t('importModel.depthCm')}</label>
                 <StudioInput
                   type="number"
                   min={5}
@@ -272,7 +285,7 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-500">Height (cm)</label>
+                <label className="text-[11px] text-slate-500">{t('importModel.heightCm')}</label>
                 <StudioInput
                   type="number"
                   min={5}
@@ -283,7 +296,7 @@ function ImportModelModal({ show, onHide, onImported }: ImportModelModalProps) {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] text-slate-500">Price ($)</label>
+                <label className="text-[11px] text-slate-500">{t('importModel.priceUsd')}</label>
                 <StudioInput
                   type="number"
                   min={0}

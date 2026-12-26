@@ -1,10 +1,23 @@
 import { type ChangeEvent, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, Home, Palette, RotateCcw, Trash2, Upload } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Home,
+  Layers,
+  Palette,
+  RotateCcw,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { ROOM_PALETTES, resolveRoomSurface } from '../utils/palettes';
 import { FLOOR_TEXTURES, WALL_TEXTURES } from '../utils/primitives';
 import { getActiveRoom } from '../utils/rooms';
-import { processUploadedTexture } from '../utils/texturePainters';
+import { getSurfaceTextureDataUrl, processUploadedTexture } from '../utils/texturePainters';
 import { StudioAlert, StudioButton, StudioSelect } from './ui/StudioPrimitives';
 
 function PaletteSelector() {
@@ -32,8 +45,40 @@ function PaletteSelector() {
     customTextures,
     addCustomTexture,
     removeCustomTexture,
-  } = useStore();
+    setRoomSurface,
+    openMaterialStudio,
+  } = useStore(
+    useShallow((s) => ({
+      rooms: s.rooms,
+      activeRoomId: s.activeRoomId,
+      setActiveRoom: s.setActiveRoom,
+      roomPaletteId: s.roomPaletteId,
+      customWallColor: s.customWallColor,
+      customFloorColor: s.customFloorColor,
+      setRoomPalette: s.setRoomPalette,
+      setCustomWallColor: s.setCustomWallColor,
+      setCustomFloorColor: s.setCustomFloorColor,
+      resetRoomPalette: s.resetRoomPalette,
+      resetRoomSurface: s.resetRoomSurface,
+      applyRoomSurfaceToAll: s.applyRoomSurfaceToAll,
+      floorTextureId: s.floorTextureId,
+      setFloorTextureId: s.setFloorTextureId,
+      wallTextureId: s.wallTextureId,
+      setWallTextureId: s.setWallTextureId,
+      floorTextureRepeat: s.floorTextureRepeat,
+      setFloorTextureRepeat: s.setFloorTextureRepeat,
+      wallTextureRepeat: s.wallTextureRepeat,
+      setWallTextureRepeat: s.setWallTextureRepeat,
+      customTextures: s.customTextures,
+      addCustomTexture: s.addCustomTexture,
+      removeCustomTexture: s.removeCustomTexture,
+      setRoomSurface: s.setRoomSurface,
+      openMaterialStudio: s.openMaterialStudio,
+    }))
+  );
+  const t = useI18n((s) => s.t);
   const [open, setOpen] = useState(true);
+  const [showFineTune, setShowFineTune] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -61,6 +106,25 @@ function PaletteSelector() {
 
   const active = surface.palette;
 
+  const floorThumb = useMemo(() => {
+    if (surface.floorTextureId.startsWith('custom:')) {
+      const id = surface.floorTextureId.slice('custom:'.length);
+      return customTextures.find((t) => t.id === id)?.dataUrl || '';
+    }
+    return getSurfaceTextureDataUrl(surface.floorTextureId, 'floor');
+  }, [surface.floorTextureId, customTextures]);
+
+  const wallThumb = useMemo(() => {
+    if (surface.wallTextureId.startsWith('custom:')) {
+      const id = surface.wallTextureId.slice('custom:'.length);
+      return customTextures.find((t) => t.id === id)?.dataUrl || '';
+    }
+    return getSurfaceTextureDataUrl(surface.wallTextureId, 'wall');
+  }, [surface.wallTextureId, customTextures]);
+
+  const floorDef = FLOOR_TEXTURES.find((t) => t.id === surface.floorTextureId);
+  const wallDef = WALL_TEXTURES.find((t) => t.id === surface.wallTextureId);
+
   const handleUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -74,7 +138,7 @@ function PaletteSelector() {
         setWallTextureId(`custom:${entry.id}`, targetRoom?.id);
       }
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Could not upload pattern image.');
+      setUploadError(err instanceof Error ? err.message : t('palette.uploadError'));
     } finally {
       setUploading(false);
     }
@@ -90,14 +154,14 @@ function PaletteSelector() {
       >
         <span className="flex min-w-0 items-center gap-2">
           <Palette className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-          <span className="truncate text-xs font-semibold text-slate-900">Palette &amp; Surfaces</span>
+          <span className="truncate text-xs font-semibold text-slate-900">{t('palette.title')}</span>
           <span className="flex shrink-0 items-center overflow-hidden rounded-sm border border-slate-300/70" aria-hidden="true">
             <span className="h-3 w-3" style={{ backgroundColor: surface.wallBase }} />
             <span className="h-3 w-3" style={{ backgroundColor: surface.floorBase }} />
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-1 text-[11px] text-slate-500">
-          <span className="truncate max-w-[74px]">{active.isCustom ? 'Custom' : active.name}</span>
+          <span className="truncate max-w-[74px]">{active.isCustom ? t('common.custom') : active.name}</span>
           {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
         </span>
       </button>
@@ -109,17 +173,17 @@ function PaletteSelector() {
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="surface-room-target" className="flex items-center gap-1 text-[11px] font-medium text-slate-700">
                   <Home className="h-3 w-3 text-slate-400" />
-                  <span>Room finishes</span>
+                  <span>{t('palette.roomFinishes')}</span>
                 </label>
                 {surface.hasOverride && (
                   <button
                     type="button"
                     onClick={() => resetRoomSurface(targetRoom.id)}
-                    title="Reset this room back to project defaults"
+                    title={t('palette.resetDefaultTitle')}
                     className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-700 hover:text-blue-800"
                   >
                     <RotateCcw className="h-2.5 w-2.5" />
-                    <span>Default</span>
+                    <span>{t('common.default')}</span>
                   </button>
                 )}
               </div>
@@ -142,10 +206,10 @@ function PaletteSelector() {
                 size="xs"
                 className="w-full"
                 onClick={() => applyRoomSurfaceToAll(targetRoom.id)}
-                title={`Copy ${targetRoom.name} walls and floor to all rooms`}
+                title={t('palette.applyAll', { count: rooms.length })}
               >
                 <Copy className="h-3 w-3" />
-                <span>Apply to all {rooms.length} rooms</span>
+                <span>{t('palette.applyAll', { count: rooms.length })}</span>
               </StudioButton>
             </div>
           )}
@@ -186,45 +250,56 @@ function PaletteSelector() {
                 aria-label="Custom wall color"
                 className="h-6 w-6 cursor-pointer rounded border border-slate-300 bg-transparent p-0"
               />
-              <span>Walls</span>
+              <span>{t('palette.walls')}</span>
             </label>
 
-            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer" title="Customize floor color">
+            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer" title={t('palette.floor')}>
               <input
                 type="color"
                 value={surface.floorBase}
                 onChange={(e) => setCustomFloorColor(e.target.value, targetRoom?.id)}
-                aria-label="Custom floor color"
+                aria-label={t('palette.floor')}
                 className="h-6 w-6 cursor-pointer rounded border border-slate-300 bg-transparent p-0"
               />
-              <span>Floor</span>
+              <span>{t('palette.floor')}</span>
             </label>
 
             {surface.isCustomColors && (
               <button
                 type="button"
                 onClick={() => resetRoomPalette(targetRoom?.id)}
-                title="Reset custom colors back to the selected palette"
+                title={t('common.reset')}
                 className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:text-blue-800"
               >
                 <RotateCcw className="h-3 w-3" />
-                Reset
+                {t('common.reset')}
               </button>
             )}
           </div>
 
           <div className="border-t border-slate-100 pt-2.5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-900">Surface Textures</span>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:text-blue-800 disabled:opacity-50"
-              >
-                <Upload className="h-3 w-3" />
-                {uploading ? 'Uploading…' : 'Upload'}
-              </button>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-900">{t('palette.surfaceTextures')}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openMaterialStudio('floor')}
+                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                  title={t('palette.openStudioTitle')}
+                >
+                  <Layers className="h-2.5 w-2.5" />
+                  <span>{t('palette.studio')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:text-blue-800 disabled:opacity-50"
+                >
+                  <Upload className="h-3 w-3" />
+                  {uploading ? t('common.uploading') : t('common.upload')}
+                </button>
+              </div>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -241,28 +316,50 @@ function PaletteSelector() {
                 <label htmlFor="surface-floor-texture" className="text-slate-600">Floor</label>
                 <span className="font-mono tabular-nums text-slate-500">{surface.floorTextureRepeat}×</span>
               </div>
-              <StudioSelect
-                id="surface-floor-texture"
-                value={surface.floorTextureId}
-                onChange={(e) => setFloorTextureId(e.target.value, targetRoom?.id)}
-              >
-                <optgroup label="Built-in Surfaces">
-                  {FLOOR_TEXTURES.map((tex) => (
-                    <option key={tex.id} value={tex.id}>{tex.name}</option>
-                  ))}
-                </optgroup>
-                {customTextures.length > 0 && (
-                  <optgroup label="Uploaded Patterns">
-                    {customTextures.map((tex) => (
-                      <option key={tex.id} value={`custom:${tex.id}`}>{tex.name}</option>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openMaterialStudio('floor')}
+                  title="Browse floor materials in Studio"
+                  aria-label="Open floor material studio"
+                  className="h-7 w-7 shrink-0 overflow-hidden rounded border border-slate-300 transition-colors hover:border-blue-500"
+                  style={{ backgroundColor: surface.floorBase }}
+                >
+                  {floorThumb && (
+                    <img
+                      src={floorThumb}
+                      alt=""
+                      className="h-full w-full object-cover"
+                      style={{
+                        mixBlendMode: surface.floorTextureId.startsWith('custom:') ? 'normal' : 'multiply',
+                      }}
+                    />
+                  )}
+                </button>
+                <StudioSelect
+                  id="surface-floor-texture"
+                  value={surface.floorTextureId}
+                  onChange={(e) => setFloorTextureId(e.target.value, targetRoom?.id)}
+                  className="min-w-0 flex-1"
+                >
+                  <optgroup label={t('palette.builtInSurfaces')}>
+                    {FLOOR_TEXTURES.map((tex) => (
+                      <option key={tex.id} value={tex.id}>{tex.name}</option>
                     ))}
                   </optgroup>
-                )}
-              </StudioSelect>
+                  {customTextures.length > 0 && (
+                    <optgroup label={t('palette.uploadedPatterns')}>
+                      {customTextures.map((tex) => (
+                        <option key={tex.id} value={`custom:${tex.id}`}>{tex.name}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                </StudioSelect>
+              </div>
               <input
                 type="range"
-                min={1}
-                max={8}
+                min={0.5}
+                max={10}
                 step={0.5}
                 value={surface.floorTextureRepeat}
                 onChange={(e) => setFloorTextureRepeat(parseFloat(e.target.value), targetRoom?.id)}
@@ -273,31 +370,53 @@ function PaletteSelector() {
 
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px]">
-                <label htmlFor="surface-wall-texture" className="text-slate-600">Walls</label>
+                <label htmlFor="surface-wall-texture" className="text-slate-600">{t('palette.walls')}</label>
                 <span className="font-mono tabular-nums text-slate-500">{surface.wallTextureRepeat}×</span>
               </div>
-              <StudioSelect
-                id="surface-wall-texture"
-                value={surface.wallTextureId}
-                onChange={(e) => setWallTextureId(e.target.value, targetRoom?.id)}
-              >
-                <optgroup label="Built-in Surfaces">
-                  {WALL_TEXTURES.map((tex) => (
-                    <option key={tex.id} value={tex.id}>{tex.name}</option>
-                  ))}
-                </optgroup>
-                {customTextures.length > 0 && (
-                  <optgroup label="Uploaded Patterns">
-                    {customTextures.map((tex) => (
-                      <option key={tex.id} value={`custom:${tex.id}`}>{tex.name}</option>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => openMaterialStudio('wall')}
+                  title="Browse wall materials in Studio"
+                  aria-label="Open wall material studio"
+                  className="h-7 w-7 shrink-0 overflow-hidden rounded border border-slate-300 transition-colors hover:border-blue-500"
+                  style={{ backgroundColor: surface.wallBase }}
+                >
+                  {wallThumb && (
+                    <img
+                      src={wallThumb}
+                      alt=""
+                      className="h-full w-full object-cover"
+                      style={{
+                        mixBlendMode: surface.wallTextureId.startsWith('custom:') ? 'normal' : 'multiply',
+                      }}
+                    />
+                  )}
+                </button>
+                <StudioSelect
+                  id="surface-wall-texture"
+                  value={surface.wallTextureId}
+                  onChange={(e) => setWallTextureId(e.target.value, targetRoom?.id)}
+                  className="min-w-0 flex-1"
+                >
+                  <optgroup label={t('palette.builtInSurfaces')}>
+                    {WALL_TEXTURES.map((tex) => (
+                      <option key={tex.id} value={tex.id}>{tex.name}</option>
                     ))}
                   </optgroup>
-                )}
-              </StudioSelect>
+                  {customTextures.length > 0 && (
+                    <optgroup label={t('palette.uploadedPatterns')}>
+                      {customTextures.map((tex) => (
+                        <option key={tex.id} value={`custom:${tex.id}`}>{tex.name}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                </StudioSelect>
+              </div>
               <input
                 type="range"
-                min={1}
-                max={6}
+                min={0.5}
+                max={10}
                 step={0.5}
                 value={surface.wallTextureRepeat}
                 onChange={(e) => setWallTextureRepeat(parseFloat(e.target.value), targetRoom?.id)}
@@ -306,10 +425,172 @@ function PaletteSelector() {
               />
             </div>
 
+            <div className="rounded-md border border-slate-200/80 bg-slate-50/70">
+              <button
+                type="button"
+                onClick={() => setShowFineTune((prev) => !prev)}
+                aria-expanded={showFineTune}
+                className="flex w-full items-center justify-between px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100/70 rounded-md"
+              >
+                <span className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3 w-3 text-slate-400" />
+                  <span>{t('palette.fineTune')}</span>
+                </span>
+                {showFineTune ? <ChevronDown className="h-3 w-3 text-slate-400" /> : <ChevronRight className="h-3 w-3 text-slate-400" />}
+              </button>
+              {showFineTune && (
+                <div className="border-t border-slate-200/70 px-2 py-2 space-y-2.5">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{t('palette.floor')}</span>
+                      <div className="flex rounded border border-slate-200 bg-white p-0.5 text-[10px]">
+                        {(['repeat', 'mirror'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setRoomSurface(targetRoom?.id, { floorTextureWrap: mode }, 'Changed floor wrap mode')}
+                            className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
+                              surface.floorTextureWrap === mode
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {mode === 'repeat' ? t('palette.tile') : t('palette.mirror')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between text-[10px] text-slate-600">
+                        <span>{t('palette.rotation')}</span>
+                        <span className="font-mono tabular-nums">{surface.floorTextureRotation}°</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={360}
+                        step={5}
+                        value={surface.floorTextureRotation}
+                        onChange={(e) => setRoomSurface(targetRoom?.id, { floorTextureRotation: Number(e.target.value) }, 'Rotated floor texture', 'floorRotation')}
+                        aria-label={t('palette.rotation')}
+                        className="w-full"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px] text-slate-600">
+                          <span>{t('palette.roughness')}</span>
+                          <span className="font-mono tabular-nums">{(surface.floorRoughness ?? floorDef?.roughness ?? 0.72).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={surface.floorRoughness ?? floorDef?.roughness ?? 0.72}
+                          onChange={(e) => setRoomSurface(targetRoom?.id, { floorRoughness: Number(e.target.value) }, 'Adjusted floor roughness', 'floorRoughness')}
+                          aria-label={t('palette.roughness')}
+                          className="w-full"
+                        />
+                      </div>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px] text-slate-600">
+                          <span>{t('palette.relief')}</span>
+                          <span className="font-mono tabular-nums">{(surface.floorBumpScale ?? 1).toFixed(1)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={3}
+                          step={0.1}
+                          value={surface.floorBumpScale ?? 1}
+                          onChange={(e) => setRoomSurface(targetRoom?.id, { floorBumpScale: Number(e.target.value) }, 'Adjusted floor relief', 'floorBump')}
+                          aria-label={t('palette.relief')}
+                          className="w-full"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-200/70 pt-2 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{t('palette.walls')}</span>
+                      <div className="flex rounded border border-slate-200 bg-white p-0.5 text-[10px]">
+                        {(['repeat', 'mirror'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setRoomSurface(targetRoom?.id, { wallTextureWrap: mode }, 'Changed wall wrap mode')}
+                            className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
+                              surface.wallTextureWrap === mode
+                                ? 'bg-slate-900 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {mode === 'repeat' ? t('palette.tile') : t('palette.mirror')}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between text-[10px] text-slate-600">
+                        <span>{t('palette.rotation')}</span>
+                        <span className="font-mono tabular-nums">{surface.wallTextureRotation}°</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={360}
+                        step={5}
+                        value={surface.wallTextureRotation}
+                        onChange={(e) => setRoomSurface(targetRoom?.id, { wallTextureRotation: Number(e.target.value) }, 'Rotated wall texture', 'wallRotation')}
+                        aria-label={t('palette.rotation')}
+                        className="w-full"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px] text-slate-600">
+                          <span>{t('palette.roughness')}</span>
+                          <span className="font-mono tabular-nums">{(surface.wallRoughness ?? wallDef?.roughness ?? 0.88).toFixed(2)}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={surface.wallRoughness ?? wallDef?.roughness ?? 0.88}
+                          onChange={(e) => setRoomSurface(targetRoom?.id, { wallRoughness: Number(e.target.value) }, 'Adjusted wall roughness', 'wallRoughness')}
+                          aria-label={t('palette.roughness')}
+                          className="w-full"
+                        />
+                      </div>
+                      <div className="space-y-0.5">
+                        <div className="flex items-center justify-between text-[10px] text-slate-600">
+                          <span>{t('palette.relief')}</span>
+                          <span className="font-mono tabular-nums">{(surface.wallBumpScale ?? 1).toFixed(1)}×</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={3}
+                          step={0.1}
+                          value={surface.wallBumpScale ?? 1}
+                          onChange={(e) => setRoomSurface(targetRoom?.id, { wallBumpScale: Number(e.target.value) }, 'Adjusted wall relief', 'wallBump')}
+                          aria-label={t('palette.relief')}
+                          className="w-full"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {customTextures.length > 0 && (
               <div className="pt-1 space-y-1.5">
                 <div className="text-[11px] text-slate-500">
-                  Uploaded Patterns · {customTextures.length}
+                  {t('palette.uploadedPatterns')} · {customTextures.length}
                 </div>
                 <div className="studio-scroll max-h-36 space-y-1 overflow-y-auto pr-0.5">
                   {customTextures.map((tex) => {

@@ -587,6 +587,32 @@ function FurnitureIcon({ type, color, size = 44, className = '' }: FurnitureIcon
       );
       break;
 
+    case 'custom-build':
+      art = (
+        <>
+          <rect x="9" y="8" width="30" height="31" rx="2" fill={light} {...stroke} />
+          <line x1="9" y1="19" x2="39" y2="19" {...stroke} />
+          <line x1="9" y1="29" x2="39" y2="29" {...stroke} />
+          <circle cx="13" cy="11.5" r="1.4" fill="#334155" />
+          <circle cx="35" cy="11.5" r="1.4" fill="#334155" />
+          <circle cx="13" cy="22.5" r="1.4" fill="#334155" />
+          <circle cx="35" cy="22.5" r="1.4" fill="#334155" />
+          <rect x="12" y="35" width="24" height="9.5" rx="3" fill="#2563eb" />
+          <text
+            x="24"
+            y="41.5"
+            textAnchor="middle"
+            fill="#ffffff"
+            fontSize="6"
+            fontWeight="700"
+            fontFamily="system-ui, sans-serif"
+          >
+            DIY
+          </text>
+        </>
+      );
+      break;
+
     case 'cube':
     default:
       art = (

@@ -19,8 +19,8 @@ function PanelRail({ side, icon, label, onExpand }: PanelRailProps) {
       <button
         type="button"
         onClick={onExpand}
-        title={`Show ${label.toLowerCase()}`}
-        aria-label={`Show ${label.toLowerCase()}`}
+        title={label}
+        aria-label={label}
         className="flex h-full w-full flex-col items-center justify-start gap-3 py-3 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900"
       >
         <span aria-hidden="true">

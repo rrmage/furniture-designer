@@ -9,6 +9,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import { ROOM_PRESETS, type RoomPreset } from '../utils/catalog';
 import {
@@ -29,40 +30,53 @@ import {
   StudioSelect,
   StudioSwitch,
 } from './ui/StudioPrimitives';
+import { type TranslationKey, useI18n } from '../i18n';
 import type { Room } from '../types/domain';
 
 type DimensionParseResult =
   | { value: number; error: null }
   | { value: null; error: string };
 
-const parseDimension = (raw: string, min: number, max: number): DimensionParseResult => {
+const parseDimension = (
+  raw: string,
+  min: number,
+  max: number,
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string
+): DimensionParseResult => {
   if (raw == null || String(raw).trim() === '') {
-    return { value: null, error: 'Required' };
+    return { value: null, error: t('rooms.required') };
   }
   const num = Number(raw);
   if (!Number.isFinite(num)) {
-    return { value: null, error: 'Enter a number' };
+    return { value: null, error: t('rooms.enterNumber') };
   }
   const rounded = Math.round(num);
   if (rounded < min || rounded > max) {
-    return { value: null, error: `${min}–${max} cm` };
+    return { value: null, error: t('rooms.rangeCm', { min, max }) };
   }
   return { value: rounded, error: null };
 };
 
 interface DimensionFieldConfig {
   key: 'width' | 'depth' | 'height';
-  label: string;
-  hint: string;
+  labelKey: TranslationKey;
+  hintKey: TranslationKey;
   min: number;
   max: number;
 }
 
 const DIMENSION_FIELDS: DimensionFieldConfig[] = [
-  { key: 'width', label: 'Width', hint: 'X axis', min: ROOM_LIMITS.minSide, max: ROOM_LIMITS.maxSide },
-  { key: 'depth', label: 'Depth', hint: 'Y axis', min: ROOM_LIMITS.minSide, max: ROOM_LIMITS.maxSide },
-  { key: 'height', label: 'Ceiling', hint: '3D height', min: ROOM_LIMITS.minHeight, max: ROOM_LIMITS.maxHeight },
+  { key: 'width', labelKey: 'rooms.width', hintKey: 'rooms.widthHint', min: ROOM_LIMITS.minSide, max: ROOM_LIMITS.maxSide },
+  { key: 'depth', labelKey: 'rooms.depth', hintKey: 'rooms.depthHint', min: ROOM_LIMITS.minSide, max: ROOM_LIMITS.maxSide },
+  { key: 'height', labelKey: 'rooms.ceiling', hintKey: 'rooms.ceilingHint', min: ROOM_LIMITS.minHeight, max: ROOM_LIMITS.maxHeight },
 ];
+
+const DIRECTION_LABEL_KEY: Record<RoomDirection, TranslationKey> = {
+  left: 'rooms.attachLeft',
+  right: 'rooms.attachRight',
+  above: 'rooms.attachAbove',
+  below: 'rooms.attachBelow',
+};
 
 const DIR_ICON: Record<RoomDirection, LucideIcon> = {
   left: ArrowLeft,
@@ -95,7 +109,23 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
     rooms, activeRoomId, furniture,
     setRoomDimensions, addRoom, removeRoom, setActiveRoom,
     snapToGrid, setSnapToGrid, gridSize, setGridSize,
-  } = useStore();
+  } = useStore(
+    useShallow((s) => ({
+      rooms: s.rooms,
+      activeRoomId: s.activeRoomId,
+      furniture: s.furniture,
+      setRoomDimensions: s.setRoomDimensions,
+      addRoom: s.addRoom,
+      removeRoom: s.removeRoom,
+      setActiveRoom: s.setActiveRoom,
+      snapToGrid: s.snapToGrid,
+      setSnapToGrid: s.setSnapToGrid,
+      gridSize: s.gridSize,
+      setGridSize: s.setGridSize,
+    }))
+  );
+
+  const t = useI18n((s) => s.t);
 
   const initialRoom = getActiveRoom(rooms, activeRoomId) || rooms[0];
   const [targetRoomId, setTargetRoomId] = useState<string | null>(initialRoom?.id ?? null);
@@ -106,9 +136,9 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
   const targetRoom = rooms.find((room) => room.id === targetRoomId) || initialRoom;
 
   const parsed = useMemo(() => {
-    const width = parseDimension(draft.width, ROOM_LIMITS.minSide, ROOM_LIMITS.maxSide);
-    const depth = parseDimension(draft.depth, ROOM_LIMITS.minSide, ROOM_LIMITS.maxSide);
-    const height = parseDimension(draft.height, ROOM_LIMITS.minHeight, ROOM_LIMITS.maxHeight);
+    const width = parseDimension(draft.width, ROOM_LIMITS.minSide, ROOM_LIMITS.maxSide, t);
+    const depth = parseDimension(draft.depth, ROOM_LIMITS.minSide, ROOM_LIMITS.maxSide, t);
+    const height = parseDimension(draft.height, ROOM_LIMITS.minHeight, ROOM_LIMITS.maxHeight, t);
     const valid = width.value !== null && depth.value !== null && height.value !== null;
     return {
       errors: { width: width.error, depth: depth.error, height: height.error },
@@ -118,12 +148,12 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
           ? { width: width.value, depth: depth.value, height: height.value }
           : null,
     };
-  }, [draft]);
+  }, [draft, t]);
 
   const matchedPreset = parsed.values
     ? findRoomPreset(parsed.values.width, parsed.values.depth, parsed.values.height)
     : null;
-  const previewName = draft.name.trim() || matchedPreset?.name || 'Custom Room';
+  const previewName = draft.name.trim() || matchedPreset?.name || t('rooms.customRoom');
 
   const impact = useMemo(() => {
     if (!parsed.values || !targetRoom) return null;
@@ -199,15 +229,15 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
     if (impact.moved > 0) {
       if (impact.tooLarge > 0) {
         impactVariant = 'warning';
-        parts.push(`${impact.tooLarge} item${impact.tooLarge === 1 ? ' is' : 's are'} larger than the new room.`);
+        parts.push(t('rooms.impactTooLarge', { count: impact.tooLarge }));
         const others = impact.moved - impact.tooLarge;
-        if (others > 0) parts.push(`${others} more will move inside.`);
+        if (others > 0) parts.push(t('rooms.impactMoreMove', { count: others }));
       } else {
-        parts.push(`${impact.moved} item${impact.moved === 1 ? '' : 's'} will be moved inside the new bounds.`);
+        parts.push(t('rooms.impactMoved', { count: impact.moved }));
       }
     }
     if (impact.shiftedRooms > 0) {
-      parts.push(`${impact.shiftedRooms} neighbouring room${impact.shiftedRooms === 1 ? '' : 's'} will shift.`);
+      parts.push(t('rooms.impactShifted', { count: impact.shiftedRooms }));
     }
     impactMessage = parts.join(' ');
   }
@@ -220,7 +250,7 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
       title={
         <>
           <Home className="h-4 w-4 text-slate-500" />
-          <span>Rooms &amp; Layout</span>
+          <span>{t('rooms.title')}</span>
         </>
       }
       footer={
@@ -231,10 +261,10 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
               : ''}
           </span>
           <div className="flex items-center gap-2">
-            <StudioButton onClick={resetToCurrent}>Reset</StudioButton>
-            <StudioButton onClick={onHide}>Cancel</StudioButton>
+            <StudioButton onClick={resetToCurrent}>{t('common.reset')}</StudioButton>
+            <StudioButton onClick={onHide}>{t('common.cancel')}</StudioButton>
             <StudioButton variant="primary" onClick={handleApply} disabled={!parsed.valid || !targetRoom}>
-              Apply Changes
+              {t('rooms.applyChanges')}
             </StudioButton>
           </div>
         </div>
@@ -244,15 +274,15 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
         {/* Summary strip */}
         <div className="grid grid-cols-3 gap-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
           <div>
-            <div className="text-[11px] text-slate-500">Rooms</div>
+            <div className="text-[11px] text-slate-500">{t('rooms.countLabel')}</div>
             <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">{rooms.length}</div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-500">Total floor area</div>
+            <div className="text-[11px] text-slate-500">{t('rooms.totalArea')}</div>
             <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">{totalArea.toFixed(2)} m²</div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-500">Layout footprint</div>
+            <div className="text-[11px] text-slate-500">{t('rooms.layoutFootprint')}</div>
             <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">{bounds.width}×{bounds.depth} cm</div>
           </div>
         </div>
@@ -260,8 +290,8 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
         {/* Rooms list */}
         <div className="space-y-2">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-xs font-semibold text-slate-900">Rooms</h3>
-            <span className="text-[11px] text-slate-400">Pick a room to edit dimensions</span>
+            <h3 className="text-xs font-semibold text-slate-900">{t('rooms.countLabel')}</h3>
+            <span className="text-[11px] text-slate-400">{t('rooms.pickHint')}</span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {rooms.map((room) => {
@@ -289,7 +319,7 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
                         <>
                           <span aria-hidden="true" className="text-slate-300">·</span>
                           <span className="text-[11px] font-medium text-blue-700">
-                            {isActive ? 'Active' : 'Editing'}
+                            {isActive ? t('rooms.active') : t('rooms.editing')}
                           </span>
                         </>
                       )}
@@ -302,8 +332,8 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
                     type="button"
                     disabled={rooms.length <= 1}
                     onClick={() => handleRemove(room)}
-                    title={rooms.length <= 1 ? 'At least one room is required' : 'Remove room'}
-                    aria-label={`Remove room ${room.name}`}
+                    title={rooms.length <= 1 ? t('rooms.minOneRequired') : t('rooms.removeTitle')}
+                    aria-label={`${t('rooms.removeTitle')} ${room.name}`}
                     className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-30"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -318,23 +348,23 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
         {targetRoom && (
           <div className="space-y-3 border-t border-slate-200 pt-4">
             <div className="flex items-baseline justify-between gap-2">
-              <h3 className="text-xs font-semibold text-slate-900">Edit: {targetRoom.name}</h3>
+              <h3 className="text-xs font-semibold text-slate-900">{t('rooms.editHeading', { name: targetRoom.name })}</h3>
               <span className="text-[11px] text-slate-400">
                 {area !== null && volume !== null
                   ? `${area.toFixed(2)} m² · ${volume.toFixed(1)} m³`
-                  : 'Invalid dimensions'}
+                  : t('rooms.invalidDims')}
               </span>
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] font-medium text-slate-600">Room name</label>
+              <label className="text-[11px] font-medium text-slate-600">{t('rooms.roomName')}</label>
               <StudioInput
                 type="text"
                 value={draft.name}
                 maxLength={40}
                 onChange={(e) => updateField('name', e.target.value)}
-                placeholder={matchedPreset?.name || 'Custom Room'}
-                aria-label="Room name"
+                placeholder={matchedPreset?.name || t('rooms.customRoom')}
+                aria-label={t('rooms.roomName')}
               />
             </div>
 
@@ -363,26 +393,30 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
             </div>
 
             <div className="grid grid-cols-3 gap-3">
-              {DIMENSION_FIELDS.map((field) => (
-                <div key={field.key} className="space-y-1">
-                  <label className="text-[11px] font-medium text-slate-600">
-                    {field.label} (cm)
-                  </label>
-                  <StudioInput
-                    type="number"
-                    min={field.min}
-                    max={field.max}
-                    step={1}
-                    value={draft[field.key]}
-                    onChange={(e) => updateField(field.key, e.target.value)}
-                    aria-label={`${field.label} in centimetres`}
-                    className={`font-mono tabular-nums ${parsed.errors[field.key] ? 'border-red-400 focus:border-red-500' : ''}`}
-                  />
-                  <div className={`text-[10px] ${parsed.errors[field.key] ? 'text-red-600' : 'text-slate-400'}`}>
-                    {parsed.errors[field.key] || `${field.hint} · ${field.min}–${field.max}`}
+              {DIMENSION_FIELDS.map((field) => {
+                const label = t(field.labelKey);
+                const hint = t(field.hintKey);
+                return (
+                  <div key={field.key} className="space-y-1">
+                    <label className="text-[11px] font-medium text-slate-600">
+                      {label} ({t('underlay.unitCm')})
+                    </label>
+                    <StudioInput
+                      type="number"
+                      min={field.min}
+                      max={field.max}
+                      step={1}
+                      value={draft[field.key]}
+                      onChange={(e) => updateField(field.key, e.target.value)}
+                      aria-label={label}
+                      className={`font-mono tabular-nums ${parsed.errors[field.key] ? 'border-red-400 focus:border-red-500' : ''}`}
+                    />
+                    <div className={`text-[10px] ${parsed.errors[field.key] ? 'text-red-600' : 'text-slate-400'}`}>
+                      {parsed.errors[field.key] || `${hint} · ${field.min}–${field.max}`}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {impactMessage && <StudioAlert variant={impactVariant}>{impactMessage}</StudioAlert>}
@@ -391,13 +425,13 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
 
         {/* Add room */}
         <div className="space-y-2.5 border-t border-slate-200 pt-4">
-          <h3 className="text-xs font-semibold text-slate-900">Add a room</h3>
+          <h3 className="text-xs font-semibold text-slate-900">{t('rooms.addHeading')}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
             <div className="sm:col-span-5 space-y-1">
-              <label className="text-[11px] font-medium text-slate-600">Preset size</label>
-              <StudioSelect value={addPreset} onChange={(e) => setAddPreset(e.target.value)} aria-label="New room size">
+              <label className="text-[11px] font-medium text-slate-600">{t('rooms.presetSize')}</label>
+              <StudioSelect value={addPreset} onChange={(e) => setAddPreset(e.target.value)} aria-label={t('rooms.presetSize')}>
                 <option value="same">
-                  Same as active room {initialRoom ? `(${initialRoom.width}×${initialRoom.depth})` : ''}
+                  {t('rooms.sameAsActive')} {initialRoom ? `(${initialRoom.width}×${initialRoom.depth})` : ''}
                 </option>
                 {ROOM_PRESETS.map((preset) => (
                   <option key={preset.name} value={preset.name}>
@@ -407,18 +441,19 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
               </StudioSelect>
             </div>
             <div className="sm:col-span-4 space-y-1">
-              <label className="text-[11px] font-medium text-slate-600">Attach side</label>
-              <div className="grid grid-cols-4 gap-1" role="group" aria-label="Attach new room to">
+              <label className="text-[11px] font-medium text-slate-600">{t('rooms.attachSide')}</label>
+              <div className="grid grid-cols-4 gap-1" role="group" aria-label={t('rooms.attachSide')}>
                 {ROOM_DIRECTIONS.map((direction) => {
                   const Icon = DIR_ICON[direction.key] || ArrowRight;
                   const active = addDirection === direction.key;
+                  const dirLabel = t(DIRECTION_LABEL_KEY[direction.key]);
                   return (
                     <button
                       key={direction.key}
                       type="button"
                       onClick={() => setAddDirection(direction.key)}
                       aria-pressed={active}
-                      title={`Attach ${direction.label.toLowerCase()}`}
+                      title={dirLabel}
                       className={`inline-flex h-8 items-center justify-center rounded-md border transition-colors ${
                         active
                           ? 'border-slate-900 bg-slate-900 text-white'
@@ -434,7 +469,7 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
             <div className="sm:col-span-3">
               <StudioButton variant="accent" size="md" className="w-full" onClick={handleAddRoom}>
                 <Plus className="h-3.5 w-3.5" />
-                <span>Add Room</span>
+                <span>{t('rooms.addButton')}</span>
               </StudioButton>
             </div>
           </div>
@@ -444,13 +479,13 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-4">
           <StudioSwitch
             id="room-modal-snap-to-grid"
-            label={<span className="font-medium text-slate-800">Snap to grid</span>}
+            label={<span className="font-medium text-slate-800">{t('rooms.snapToGrid')}</span>}
             checked={snapToGrid}
             onChange={setSnapToGrid}
           />
           <div className="flex items-center gap-2">
             <label htmlFor="room-modal-grid-size" className="text-xs text-slate-600 whitespace-nowrap">
-              Grid spacing
+              {t('rooms.gridSpacing')}
             </label>
             <StudioSelect
               id="room-modal-grid-size"
@@ -458,11 +493,11 @@ function RoomEditor({ show, onHide }: RoomEditorProps) {
               onChange={(e) => setGridSize(Number(e.target.value))}
               className="w-36"
             >
-              <option value={5}>5 cm (Fine)</option>
-              <option value={10}>10 cm (Default)</option>
-              <option value={20}>20 cm</option>
-              <option value={25}>25 cm</option>
-              <option value={50}>50 cm (Coarse)</option>
+              <option value={5}>{t('inspector.gridFine')}</option>
+              <option value={10}>{t('inspector.gridDefault')}</option>
+              <option value={20}>{t('rooms.gridCm', { size: 20 })}</option>
+              <option value={25}>{t('rooms.gridCm', { size: 25 })}</option>
+              <option value={50}>{t('inspector.gridCoarse')}</option>
             </StudioSelect>
           </div>
         </div>

@@ -18,11 +18,14 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { processUnderlayFile } from '../utils/underlay';
 import { StudioAlert, StudioButton, StudioInput, StudioSwitch } from './ui/StudioPrimitives';
 
 function UnderlayControls() {
+  const t = useI18n((s) => s.t);
   const {
     rooms,
     activeRoomId,
@@ -39,7 +42,25 @@ function UnderlayControls() {
     updateUnderlay,
     calibrateUnderlayScale,
     clearUnderlay,
-  } = useStore();
+  } = useStore(
+    useShallow((s) => ({
+      rooms: s.rooms,
+      activeRoomId: s.activeRoomId,
+      removeRoom: s.removeRoom,
+      underlay: s.underlay,
+      underlayDataUrl: s.underlayDataUrl,
+      underlayTool: s.underlayTool,
+      underlayCalibrationPoints: s.underlayCalibrationPoints,
+      setUnderlayPanelOpen: s.setUnderlayPanelOpen,
+      setUnderlayTool: s.setUnderlayTool,
+      setUnderlayCalibrationPoints: s.setUnderlayCalibrationPoints,
+      setUnderlayImage: s.setUnderlayImage,
+      setUnderlayPdfPage: s.setUnderlayPdfPage,
+      updateUnderlay: s.updateUnderlay,
+      calibrateUnderlayScale: s.calibrateUnderlayScale,
+      clearUnderlay: s.clearUnderlay,
+    }))
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -76,7 +97,7 @@ function UnderlayControls() {
       const parsed = await processUnderlayFile(file, 1);
       setUnderlayImage(parsed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load floor plan file.');
+      setError(err instanceof Error ? err.message : t('underlay.loadError'));
     } finally {
       setBusy(false);
     }
@@ -89,7 +110,7 @@ function UnderlayControls() {
     try {
       await setUnderlayPdfPage(nextPage);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not switch PDF page.');
+      setError(err instanceof Error ? err.message : t('underlay.pdfError'));
     } finally {
       setBusy(false);
     }
@@ -99,12 +120,12 @@ function UnderlayControls() {
     e?.preventDefault?.();
     const numeric = Number(String(calValue).replace(',', '.'));
     if (!Number.isFinite(numeric) || numeric <= 0) {
-      setError('Enter a valid positive distance.');
+      setError(t('underlay.invalidDistance'));
       return;
     }
     const cm = calUnit === 'm' ? numeric * 100 : numeric;
     if (cm < 10 || cm > 20000) {
-      setError('Real-world distance must be between 10 cm and 200 m.');
+      setError(t('underlay.distanceRange'));
       return;
     }
     setError('');
@@ -129,8 +150,9 @@ function UnderlayControls() {
 
   return (
     <aside
-      className="absolute left-3 top-3 z-20 flex max-h-[calc(100%-24px)] w-[312px] max-w-[calc(100%-24px)] flex-col rounded-xl border border-slate-200 bg-white/95 shadow-[0_12px_32px_rgba(15,23,42,0.14)] backdrop-blur-md"
-      aria-label="Floorplan underlay controls"
+      className="absolute inset-x-2 top-2 z-20 flex max-h-[70%] flex-col rounded-xl border border-slate-200 bg-white/95 shadow-[0_12px_32px_rgba(15,23,42,0.14)] sm:inset-x-auto sm:left-3 sm:top-3 sm:max-h-[calc(100%-24px)] sm:w-[312px]"
+      aria-label={t('underlay.ariaLabel')}
+      onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
@@ -139,17 +161,17 @@ function UnderlayControls() {
           <FileImage className="h-4 w-4 shrink-0 text-blue-700" />
           <div className="min-w-0">
             <h3 className="truncate text-xs font-semibold text-slate-900">
-              Floorplan Underlay
+              {t('underlay.title')}
             </h3>
             {activeUnderlay ? (
               <p className="truncate text-[10px] text-slate-500">
                 {activeUnderlay.fileName} ·{' '}
                 <span className={activeUnderlay.calibrated ? 'font-medium text-emerald-700' : 'text-amber-700'}>
-                  {activeUnderlay.calibrated ? 'Calibrated' : 'Not calibrated'}
+                  {activeUnderlay.calibrated ? t('underlay.calibrated') : t('underlay.notCalibrated')}
                 </span>
               </p>
             ) : (
-              <p className="text-[10px] text-slate-500">PNG, JPG, SVG, or BTI PDF</p>
+              <p className="text-[10px] text-slate-500">{t('underlay.formatsHint')}</p>
             )}
           </div>
         </div>
@@ -157,7 +179,7 @@ function UnderlayControls() {
           type="button"
           onClick={() => setUnderlayPanelOpen(false)}
           className="rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
-          aria-label="Close underlay panel"
+          aria-label={t('underlay.closeAria')}
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -186,7 +208,7 @@ function UnderlayControls() {
             onClick={() => fileInputRef.current?.click()}
           >
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
-            <span>{activeUnderlay ? 'Replace Plan' : 'Upload Plan (PNG / PDF)'}</span>
+            <span>{activeUnderlay ? t('underlay.replacePlan') : t('underlay.uploadPlan')}</span>
           </StudioButton>
 
           {activeUnderlay && (
@@ -195,8 +217,8 @@ function UnderlayControls() {
               size="sm"
               disabled={busy}
               onClick={clearUnderlay}
-              title="Remove floorplan underlay"
-              aria-label="Remove floorplan underlay"
+              title={t('underlay.removeTitle')}
+              aria-label={t('underlay.removeTitle')}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </StudioButton>
@@ -206,14 +228,14 @@ function UnderlayControls() {
         {activeUnderlay && activeUnderlay.fileType === 'pdf' && activeUnderlay.pageCount > 1 && (
           <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
             <span className="text-[11px] font-medium text-slate-600">
-              PDF Page {activeUnderlay.pageNumber} / {activeUnderlay.pageCount}
+              {t('underlay.pdfPage', { current: activeUnderlay.pageNumber, total: activeUnderlay.pageCount })}
             </span>
             <div className="flex items-center gap-1">
               <StudioButton
                 size="xs"
                 disabled={busy || activeUnderlay.pageNumber <= 1}
                 onClick={() => handlePageSwitch(activeUnderlay.pageNumber - 1)}
-                aria-label="Previous PDF page"
+                aria-label={t('underlay.prevPage')}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </StudioButton>
@@ -221,7 +243,7 @@ function UnderlayControls() {
                 size="xs"
                 disabled={busy || activeUnderlay.pageNumber >= activeUnderlay.pageCount}
                 onClick={() => handlePageSwitch(activeUnderlay.pageNumber + 1)}
-                aria-label="Next PDF page"
+                aria-label={t('underlay.nextPage')}
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </StudioButton>
@@ -233,14 +255,14 @@ function UnderlayControls() {
           <>
             <div>
               <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-slate-500">
-                <span>Plan Tools</span>
+                <span>{t('underlay.planTools')}</span>
                 {underlayTool !== 'none' && (
                   <button
                     type="button"
                     onClick={() => setUnderlayTool('none')}
                     className="text-[10px] font-medium text-blue-700 hover:underline"
                   >
-                    Done
+                    {t('common.done')}
                   </button>
                 )}
               </div>
@@ -248,27 +270,27 @@ function UnderlayControls() {
                 <StudioButton
                   active={underlayTool === 'calibrate'}
                   onClick={() => setUnderlayTool(underlayTool === 'calibrate' ? 'none' : 'calibrate')}
-                  title="Pick 2 points on a known wall dimension to calibrate scale"
+                  title={t('underlay.calibrateTitle')}
                 >
                   <Ruler className="h-3.5 w-3.5" />
-                  <span>Calibrate</span>
+                  <span>{t('underlay.calibrate')}</span>
                 </StudioButton>
                 <StudioButton
                   active={underlayTool === 'trace-room'}
                   onClick={() => setUnderlayTool(underlayTool === 'trace-room' ? 'none' : 'trace-room')}
-                  title="Drag rectangles on the plan to trace rooms"
+                  title={t('underlay.traceTitle')}
                 >
                   <SquarePlus className="h-3.5 w-3.5" />
-                  <span>Trace</span>
+                  <span>{t('underlay.trace')}</span>
                 </StudioButton>
                 <StudioButton
                   active={underlayTool === 'move'}
                   disabled={activeUnderlay.locked}
                   onClick={() => setUnderlayTool(underlayTool === 'move' ? 'none' : 'move')}
-                  title={activeUnderlay.locked ? 'Unlock plan to move' : 'Drag underlay position on canvas'}
+                  title={activeUnderlay.locked ? t('underlay.moveLockedTitle') : t('underlay.moveTitle')}
                 >
                   <Move className="h-3.5 w-3.5" />
-                  <span>Move</span>
+                  <span>{t('underlay.move')}</span>
                 </StudioButton>
               </div>
             </div>
@@ -277,26 +299,26 @@ function UnderlayControls() {
               <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/70 p-2.5">
                 {!p1 ? (
                   <p className="text-[11px] leading-relaxed text-blue-900">
-                    <strong>Step 1:</strong> Click point <strong>A</strong> on one end of a known wall or dimension line.
+                    {t('underlay.step1')}
                   </p>
                 ) : !p2 ? (
                   <div className="space-y-1.5">
                     <p className="text-[11px] leading-relaxed text-blue-900">
-                      <strong>Step 2:</strong> Click point <strong>B</strong> at the other end of the same span.
+                      {t('underlay.step2')}
                     </p>
                     <StudioButton
                       size="xs"
                       onClick={() => setUnderlayCalibrationPoints(null)}
                     >
-                      Repick A
+                      {t('underlay.repickA')}
                     </StudioButton>
                   </div>
                 ) : (
                   <form onSubmit={handleApplyCalibration} className="space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-blue-900">
-                      <span>Current span:</span>
+                      <span>{t('underlay.currentSpan')}</span>
                       <span className="font-mono font-semibold tabular-nums">
-                        {Math.round(currentSpanCm)} cm
+                        {Math.round(currentSpanCm)} {t('underlay.unitCm')}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -306,7 +328,7 @@ function UnderlayControls() {
                         min="0.1"
                         value={calValue}
                         onChange={(e) => setCalValue(e.target.value)}
-                        aria-label="Real-world span distance"
+                        aria-label={t('underlay.currentSpan')}
                         className="font-mono"
                       />
                       <div className="inline-flex shrink-0 rounded-md border border-slate-200 bg-white p-0.5">
@@ -317,7 +339,7 @@ function UnderlayControls() {
                             calUnit === 'cm' ? 'bg-slate-900 text-white' : 'text-slate-600'
                           }`}
                         >
-                          cm
+                          {t('underlay.unitCm')}
                         </button>
                         <button
                           type="button"
@@ -326,7 +348,7 @@ function UnderlayControls() {
                             calUnit === 'm' ? 'bg-slate-900 text-white' : 'text-slate-600'
                           }`}
                         >
-                          m
+                          {t('underlay.unitM')}
                         </button>
                       </div>
                     </div>
@@ -337,12 +359,12 @@ function UnderlayControls() {
                         className="flex-1"
                       >
                         <Check className="h-3.5 w-3.5" />
-                        <span>Apply Scale</span>
+                        <span>{t('underlay.applyScale')}</span>
                       </StudioButton>
                       <StudioButton
                         onClick={() => setUnderlayCalibrationPoints(null)}
                       >
-                        Repick
+                        {t('underlay.repick')}
                       </StudioButton>
                     </div>
                   </form>
@@ -353,19 +375,19 @@ function UnderlayControls() {
             {underlayTool === 'trace-room' && (
               <div className="space-y-1.5 rounded-lg border border-emerald-200 bg-emerald-50/75 p-2.5 text-[11px] leading-relaxed text-emerald-950">
                 <p>
-                  Drag across any room outline on the underlay to create it. Adjacent room edges snap automatically.
+                  {t('underlay.traceHint')}
                 </p>
                 {rooms.length > 1 && activeRoom && (
                   <div className="flex items-center justify-between pt-0.5">
                     <span className="truncate text-[10px] text-emerald-800">
-                      Active: {activeRoom.name} ({activeRoom.width}×{activeRoom.depth})
+                      {t('underlay.traceActiveRoom', { name: activeRoom.name, width: activeRoom.width, depth: activeRoom.depth })}
                     </span>
                     <button
                       type="button"
                       onClick={() => removeRoom(activeRoom.id)}
                       className="shrink-0 text-[10px] font-semibold text-red-700 hover:underline"
                     >
-                      Remove
+                      {t('common.remove')}
                     </button>
                   </div>
                 )}
@@ -375,7 +397,7 @@ function UnderlayControls() {
             <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px] text-slate-600">
-                  <span>Opacity</span>
+                  <span>{t('underlay.opacity')}</span>
                   <span className="font-mono tabular-nums text-slate-800">
                     {Math.round((activeUnderlay.opacity || 0.48) * 100)}%
                   </span>
@@ -387,19 +409,19 @@ function UnderlayControls() {
                   step={2}
                   value={Math.round((activeUnderlay.opacity || 0.48) * 100)}
                   onChange={(e) => updateUnderlay({ opacity: Number(e.target.value) / 100 })}
-                  aria-label="Underlay opacity"
+                  aria-label={t('underlay.opacity')}
                   className="h-1.5 w-full cursor-pointer accent-slate-900"
                 />
               </div>
 
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-600">Rotation</span>
+                <span className="text-[11px] text-slate-600">{t('underlay.rotation')}</span>
                 <div className="flex items-center gap-1">
                   <StudioButton
                     size="xs"
                     onClick={() => updateUnderlay({ rotationDeg: (activeUnderlay.rotationDeg || 0) - 90 })}
-                    title="Rotate 90° counter-clockwise"
-                    aria-label="Rotate 90 degrees counter-clockwise"
+                    title={t('underlay.rotateCcwTitle')}
+                    aria-label={t('underlay.rotateCcwTitle')}
                   >
                     <RotateCcw className="h-3 w-3" />
                   </StudioButton>
@@ -407,15 +429,15 @@ function UnderlayControls() {
                     size="xs"
                     onClick={() => updateUnderlay({ rotationDeg: 0 })}
                     className="min-w-[44px] font-mono tabular-nums"
-                    title="Reset rotation to 0°"
+                    title={t('underlay.rotateResetTitle')}
                   >
                     {Math.round(activeUnderlay.rotationDeg || 0)}°
                   </StudioButton>
                   <StudioButton
                     size="xs"
                     onClick={() => updateUnderlay({ rotationDeg: (activeUnderlay.rotationDeg || 0) + 90 })}
-                    title="Rotate 90° clockwise"
-                    aria-label="Rotate 90 degrees clockwise"
+                    title={t('underlay.rotateCwTitle')}
+                    aria-label={t('underlay.rotateCwTitle')}
                   >
                     <RotateCw className="h-3 w-3" />
                   </StudioButton>
@@ -431,7 +453,7 @@ function UnderlayControls() {
                   label={(
                     <span className="inline-flex items-center gap-1.5">
                       {activeUnderlay.visible ? <Eye className="h-3.5 w-3.5 text-slate-500" /> : <EyeOff className="h-3.5 w-3.5 text-slate-400" />}
-                      <span>Show underlay in 2D</span>
+                      <span>{t('underlay.showIn2D')}</span>
                     </span>
                   )}
                 />
@@ -440,7 +462,7 @@ function UnderlayControls() {
                   className="w-full"
                   checked={activeUnderlay.showIn3D}
                   onChange={(val) => updateUnderlay({ showIn3D: val })}
-                  label="Show underlay on 3D floor"
+                  label={t('underlay.showIn3D')}
                 />
                 <StudioSwitch
                   id="underlay-lock-switch"
@@ -453,16 +475,16 @@ function UnderlayControls() {
                   label={(
                     <span className="inline-flex items-center gap-1.5">
                       {activeUnderlay.locked ? <Lock className="h-3.5 w-3.5 text-amber-600" /> : <Unlock className="h-3.5 w-3.5 text-slate-400" />}
-                      <span>Lock plan position</span>
+                      <span>{t('underlay.lockPosition')}</span>
                     </span>
                   )}
                 />
               </div>
 
               <div className="flex items-center justify-between rounded-md bg-slate-50 px-2.5 py-1.5 text-[10px] text-slate-500">
-                <span>World footprint</span>
+                <span>{t('underlay.worldFootprint')}</span>
                 <span className="font-mono font-medium tabular-nums text-slate-700">
-                  {Math.round(activeUnderlay.widthCm)} × {Math.round(activeUnderlay.heightCm)} cm
+                  {Math.round(activeUnderlay.widthCm)} × {Math.round(activeUnderlay.heightCm)} {t('underlay.unitCm')}
                 </span>
               </div>
             </div>
@@ -471,7 +493,7 @@ function UnderlayControls() {
 
         {!activeUnderlay && (
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 p-3 text-[11px] leading-relaxed text-slate-500">
-            Upload a scanned BTI floorplan image or PDF, set scale between two known points, then drag rectangles to trace rooms directly over the drawing.
+            {t('underlay.emptyHint')}
           </div>
         )}
       </div>

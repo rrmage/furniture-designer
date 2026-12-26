@@ -10,7 +10,9 @@ import {
   FolderOpen,
   History,
   Image as ImageIcon,
+  Layers,
   LayoutGrid,
+  MoreVertical,
   Printer,
   Redo2,
   SlidersHorizontal,
@@ -18,16 +20,21 @@ import {
   Undo2,
   Upload,
 } from 'lucide-react';
+import { useIsCompact, useIsMobile } from './hooks/useMediaQuery';
 import Sidebar from './components/Sidebar';
 import Editor from './components/Editor';
 import PropertiesPanel from './components/PropertiesPanel';
 import PanelRail from './components/PanelRail';
+import ErrorBoundary from './components/ErrorBoundary';
+import LanguageSwitcher from './components/LanguageSwitcher';
 import {
   StudioAlert,
   StudioButton,
   StudioModal,
   StudioTextarea,
 } from './components/ui/StudioPrimitives';
+import { useShallow } from 'zustand/react/shallow';
+import { useI18n } from './i18n';
 import { useStore } from './store/useStore';
 import { countSavedLayouts } from './utils/savedLayouts';
 import { getRedoEntry, getUndoEntry, replayHistory } from './utils/history';
@@ -78,11 +85,38 @@ function App() {
     viewMode, setViewMode, exportToJSON, rooms,
     furniture, clearFurniture, historyEntries, historyBase, interactionActive, undo, redo,
     lightingMode, shadowsEnabled, getTotalPrice,
-  } = useStore();
+    selectedId, selectedOpeningId, measureMode,
+  } = useStore(
+    useShallow((s) => ({
+      viewMode: s.viewMode,
+      setViewMode: s.setViewMode,
+      exportToJSON: s.exportToJSON,
+      rooms: s.rooms,
+      furniture: s.furniture,
+      clearFurniture: s.clearFurniture,
+      historyEntries: s.historyEntries,
+      historyBase: s.historyBase,
+      interactionActive: s.interactionActive,
+      undo: s.undo,
+      redo: s.redo,
+      lightingMode: s.lightingMode,
+      shadowsEnabled: s.shadowsEnabled,
+      getTotalPrice: s.getTotalPrice,
+      selectedId: s.selectedId,
+      selectedOpeningId: s.selectedOpeningId,
+      measureMode: s.measureMode,
+    }))
+  );
+  const isCompact = useIsCompact();
+  const isMobile = useIsMobile();
+  const t = useI18n((s) => s.t);
+  const locale = useI18n((s) => s.locale);
   const bounds = useMemo(() => getRoomsBounds(rooms), [rooms]);
   const totalPrice = getTotalPrice();
   const [showExport, setShowExport] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [mobileDrawer, setMobileDrawer] = useState<'catalog' | 'inspector' | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showPrint, setShowPrint] = useState(false);
@@ -104,6 +138,8 @@ function App() {
   const [jsonOutput, setJsonOutput] = useState('');
   const [panels, setPanels] = useState<PanelState>(readPanelState);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const hasSelection = selectedId != null || selectedOpeningId != null || measureMode;
 
   const showNotice = (variant: NoticeVariant, text: string) => {
     setStatusNotice({ variant, text });
@@ -138,6 +174,43 @@ function App() {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [showExportMenu]);
+
+  useEffect(() => {
+    if (!showMoreMenu) return undefined;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && e.target instanceof Node && !moreMenuRef.current.contains(e.target)) {
+        setShowMoreMenu(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMoreMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showMoreMenu]);
+
+  useEffect(() => {
+    if (!isCompact) setMobileDrawer(null);
+  }, [isCompact]);
+
+  useEffect(() => {
+    if (!mobileDrawer) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileDrawer(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileDrawer]);
+
+  useEffect(() => {
+    if (measureMode && isCompact) {
+      setMobileDrawer(null);
+    }
+  }, [measureMode, isCompact]);
 
   useEffect(() => {
     let cancelled = false;
@@ -225,18 +298,18 @@ function App() {
 
   const handleDownloadJSON = () => {
     downloadJSONText(jsonOutput, 'furniture-project.json');
-    showNotice('success', 'Exported furniture-project.json');
+    showNotice('success', t('app.exportedFile', { file: 'furniture-project.json' }));
   };
 
   const handleCopyJSON = async () => {
     try {
       await navigator.clipboard.writeText(jsonOutput);
-      setCopyNotice({ variant: 'success', text: 'JSON configuration copied to clipboard.' });
+      setCopyNotice({ variant: 'success', text: t('app.copiedJson') });
     } catch (err) {
       console.error('Clipboard error:', err);
       setCopyNotice({
         variant: 'warning',
-        text: 'Could not copy automatically. Select the text below and press Ctrl+C / Cmd+C.',
+        text: t('app.copyJsonFailed'),
       });
     }
   };
@@ -247,9 +320,9 @@ function App() {
       setShowImport(false);
       setImportText('');
       setImportError('');
-      showNotice('success', 'Project imported (press Ctrl+Z to undo)');
+      showNotice('success', t('app.importedNotice'));
     } catch (e) {
-      setImportError((e as Error)?.message || 'Invalid JSON format');
+      setImportError((e as Error)?.message || t('app.invalidJson'));
     }
   };
 
@@ -261,7 +334,7 @@ function App() {
       setImportText(text);
       setImportError('');
     } catch {
-      setImportError('Could not read the selected file');
+      setImportError(t('app.readFileFailed'));
     }
   };
 
@@ -273,7 +346,7 @@ function App() {
     }
     clearFurniture();
     setConfirmClear(false);
-    showNotice('info', 'Cleared all furniture (press Ctrl+Z to undo)');
+    showNotice('info', t('app.clearedNotice'));
   };
 
   const handleExportImage = async () => {
@@ -281,7 +354,7 @@ function App() {
     setBusyExport('png');
     try {
       const filename = await exportLayoutPNG({ viewMode, bounds });
-      showNotice('success', `Exported ${filename}`);
+      showNotice('success', t('app.exportedFile', { file: filename }));
     } catch (err) {
       console.error('Export image failed:', err);
       showNotice('danger', (err as Error)?.message || 'Failed to export PNG image.');
@@ -309,7 +382,7 @@ function App() {
         includeFurniture: printIncludeFurniture,
         capturedImage,
       });
-      showNotice('success', `Exported ${filename}`);
+      showNotice('success', t('app.exportedFile', { file: filename }));
     } catch (err) {
       console.error('Export PDF failed:', err);
       const message = (err as Error)?.message || 'Failed to export PDF document.';
@@ -352,24 +425,25 @@ function App() {
     if (!printPreviewImage?.dataUrl) return;
     const filename = viewMode === '3d' ? 'furniture-design-3d.png' : 'furniture-design-2d.png';
     downloadFile(printPreviewImage.dataUrl, filename);
-    showNotice('success', `Exported ${filename}`);
+    showNotice('success', t('app.exportedFile', { file: filename }));
   };
 
   return (
     <>
-      <div className="app-container flex h-screen flex-col bg-slate-50 text-slate-900">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2 shrink-0">
-          <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-slate-900 text-white">
+      <div className="app-container flex h-[100dvh] flex-col bg-slate-50 text-slate-900">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 sm:px-4 lg:h-auto lg:flex-wrap lg:gap-3 lg:py-2">
+          <div className="flex items-center gap-2 whitespace-nowrap shrink-0 min-w-0">
+            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-900 text-white">
               <Box className="h-4 w-4" strokeWidth={1.9} />
             </span>
-            <span className="text-sm font-bold tracking-tight text-slate-900">
-              Furniture Designer
+            <span className="truncate text-sm font-bold tracking-tight text-slate-900">
+              {t('app.title')}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5" role="group" aria-label="View mode">
+          <div className="flex items-center gap-1 sm:gap-1.5 lg:flex-wrap shrink-0">
+            {/* Desktop 2D/3D switcher (tablet/phone uses the thumb-zone bottom bar) */}
+            <div className="hidden lg:inline-flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5" role="group" aria-label={t('app.viewMode')}>
               <button
                 type="button"
                 onClick={() => setViewMode('2d')}
@@ -379,7 +453,7 @@ function App() {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                2D Plan
+                {t('app.view2d')}
               </button>
               <button
                 type="button"
@@ -390,188 +464,468 @@ function App() {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                3D Space
+                {t('app.view3d')}
               </button>
             </div>
 
-            <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
+            <span className="hidden lg:block mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
 
             <StudioButton
               variant="ghost"
               size="sm"
               onClick={() => undo()}
               disabled={!undoEntry || interactionActive}
-              title={undoEntry ? `Undo: ${undoEntry.label} (Ctrl+Z)` : 'Nothing to undo'}
-              aria-label="Undo"
+              title={undoEntry ? t('app.undoLabel', { label: undoEntry.label }) : t('app.nothingToUndo')}
+              aria-label={t('app.undo')}
+              className="h-9 w-9 p-0 lg:h-7 lg:w-auto lg:px-2"
             >
-              <Undo2 className="h-3.5 w-3.5" />
+              <Undo2 className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
             </StudioButton>
             <StudioButton
               variant="ghost"
               size="sm"
               onClick={() => redo()}
               disabled={!redoEntry || interactionActive}
-              title={redoEntry ? `Redo: ${redoEntry.label} (Ctrl+Y)` : 'Nothing to redo'}
-              aria-label="Redo"
+              title={redoEntry ? t('app.redoLabel', { label: redoEntry.label }) : t('app.nothingToRedo')}
+              aria-label={t('app.redo')}
+              className="h-9 w-9 p-0 lg:h-7 lg:w-auto lg:px-2"
             >
-              <Redo2 className="h-3.5 w-3.5" />
-            </StudioButton>
-            <StudioButton
-              variant="secondary"
-              size="sm"
-              onClick={() => setShowHistory(true)}
-              title="Open edit history"
-            >
-              <History className="h-3.5 w-3.5" />
-              <span>History</span>
-              {historyEntries.length > 0 && (
-                <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-                  {historyEntries.length}
-                </span>
-              )}
+              <Redo2 className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
             </StudioButton>
 
-            <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
-
-            <StudioButton
-              variant="secondary"
-              size="sm"
-              onClick={() => setShowLayouts(true)}
-              title="Save and reload layouts in IndexedDB"
-            >
-              <Bookmark className="h-3.5 w-3.5" />
-              <span>Layouts</span>
-              {savedLayoutsCount > 0 && (
-                <span className="font-mono text-[10px] text-slate-400 tabular-nums">
-                  {savedLayoutsCount}
-                </span>
-              )}
-            </StudioButton>
-
-            <div ref={exportMenuRef} className="relative">
+            {/* Full desktop toolbar controls */}
+            <div className="hidden lg:flex items-center gap-1.5">
               <StudioButton
                 variant="secondary"
                 size="sm"
-                disabled={Boolean(busyExport)}
-                aria-expanded={showExportMenu}
-                onClick={() => setShowExportMenu((prev) => !prev)}
+                onClick={() => setShowHistory(true)}
+                title={t('app.historyTitle')}
               >
-                <Download className="h-3.5 w-3.5" />
-                <span>
-                  {busyExport === 'png'
-                    ? 'Exporting PNG…'
-                    : busyExport === 'pdf'
-                      ? 'Exporting PDF…'
-                      : 'Export'}
-                </span>
-                <ChevronDown className="h-3 w-3 text-slate-400" />
+                <History className="h-3.5 w-3.5" />
+                <span>{t('app.history')}</span>
+                {historyEntries.length > 0 && (
+                  <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                    {historyEntries.length}
+                  </span>
+                )}
               </StudioButton>
 
-              {showExportMenu && (
+              <span className="mx-1 h-4 w-px bg-slate-200" aria-hidden="true" />
+
+              <StudioButton
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowLayouts(true)}
+                title={t('app.layoutsTitle')}
+              >
+                <Bookmark className="h-3.5 w-3.5" />
+                <span>{t('app.layouts')}</span>
+                {savedLayoutsCount > 0 && (
+                  <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                    {savedLayoutsCount}
+                  </span>
+                )}
+              </StudioButton>
+
+              <div ref={exportMenuRef} className="relative">
+                <StudioButton
+                  variant="secondary"
+                  size="sm"
+                  disabled={Boolean(busyExport)}
+                  aria-expanded={showExportMenu}
+                  onClick={() => setShowExportMenu((prev) => !prev)}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>
+                    {busyExport === 'png'
+                      ? t('app.exportingPng')
+                      : busyExport === 'pdf'
+                        ? t('app.exportingPdf')
+                        : t('app.export')}
+                  </span>
+                  <ChevronDown className="h-3 w-3 text-slate-400" />
+                </StudioButton>
+
+                {showExportMenu && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-[calc(100%+6px)] z-40 w-52 rounded-lg border border-slate-200 bg-white p-1 shadow-[0_12px_30px_rgba(15,23,42,0.12)]"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleExportImage}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5 text-slate-400" />
+                      <span>{t('app.exportPng')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleExportPDF()}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-slate-400" />
+                      <span>{t('app.exportPdf')}</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleExportJSON}
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                    >
+                      <FileJson className="h-3.5 w-3.5 text-slate-400" />
+                      <span>{t('app.exportJson')}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <StudioButton variant="secondary" size="sm" onClick={handleOpenPrint} title={t('app.printTitle')}>
+                <Printer className="h-3.5 w-3.5" />
+                <span>{t('app.print')}</span>
+              </StudioButton>
+
+              <StudioButton
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setImportError('');
+                  setShowImport(true);
+                }}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>{t('app.import')}</span>
+              </StudioButton>
+
+              <StudioButton
+                variant={confirmClear ? 'danger' : 'outline-danger'}
+                size="sm"
+                onClick={handleClear}
+                disabled={furniture.length === 0}
+                title={confirmClear ? t('app.confirmClearTitle') : t('app.clearTitle')}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{confirmClear ? t('app.confirmClear') : t('app.clear')}</span>
+              </StudioButton>
+
+              <span className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden="true" />
+            </div>
+
+            <LanguageSwitcher />
+
+            {/* Tablet / Phone overflow menu for secondary project actions */}
+            <div ref={moreMenuRef} className="relative lg:hidden">
+              <StudioButton
+                variant="secondary"
+                size="sm"
+                aria-expanded={showMoreMenu}
+                aria-label={t('nav.more')}
+                title={t('nav.more')}
+                onClick={() => setShowMoreMenu((prev) => !prev)}
+                className="h-9 w-9 p-0"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </StudioButton>
+
+              {showMoreMenu && (
                 <div
                   role="menu"
-                  className="absolute right-0 top-[calc(100%+6px)] z-40 w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-[0_12px_30px_rgba(15,23,42,0.12)]"
+                  className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_14px_34px_rgba(15,23,42,0.16)]"
                 >
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={handleExportImage}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowHistory(true);
+                    }}
+                    className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
                   >
-                    <ImageIcon className="h-3.5 w-3.5 text-slate-400" />
-                    <span>Export PNG Image</span>
+                    <span className="flex items-center gap-2.5">
+                      <History className="h-4 w-4 text-slate-400" />
+                      <span>{t('app.history')}</span>
+                    </span>
+                    {historyEntries.length > 0 && (
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">{historyEntries.length}</span>
+                    )}
                   </button>
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => handleExportPDF()}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowLayouts(true);
+                    }}
+                    className="flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
                   >
-                    <FileText className="h-3.5 w-3.5 text-slate-400" />
-                    <span>Export PDF Document</span>
+                    <span className="flex items-center gap-2.5">
+                      <Bookmark className="h-4 w-4 text-slate-400" />
+                      <span>{t('app.layouts')}</span>
+                    </span>
+                    {savedLayoutsCount > 0 && (
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">{savedLayoutsCount}</span>
+                    )}
                   </button>
+
                   <div className="my-1 border-t border-slate-100" />
+
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={handleExportJSON}
-                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 hover:text-slate-900"
+                    disabled={Boolean(busyExport)}
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      void handleExportImage();
+                    }}
+                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45"
                   >
-                    <FileJson className="h-3.5 w-3.5 text-slate-400" />
-                    <span>Export JSON Config</span>
+                    <ImageIcon className="h-4 w-4 text-slate-400" />
+                    <span>{busyExport === 'png' ? t('app.exportingPng') : t('app.exportPng')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={Boolean(busyExport)}
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      void handleExportPDF();
+                    }}
+                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-45"
+                  >
+                    <FileText className="h-4 w-4 text-slate-400" />
+                    <span>{busyExport === 'pdf' ? t('app.exportingPdf') : t('app.exportPdf')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      handleExportJSON();
+                    }}
+                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <FileJson className="h-4 w-4 text-slate-400" />
+                    <span>{t('app.exportJson')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      void handleOpenPrint();
+                    }}
+                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <Printer className="h-4 w-4 text-slate-400" />
+                    <span>{t('app.print')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setImportError('');
+                      setShowImport(true);
+                    }}
+                    className="flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    <Upload className="h-4 w-4 text-slate-400" />
+                    <span>{t('app.import')}</span>
+                  </button>
+
+                  <div className="my-1 border-t border-slate-100" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={furniture.length === 0}
+                    onClick={() => {
+                      handleClear();
+                      if (confirmClear) setShowMoreMenu(false);
+                    }}
+                    className={`flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors disabled:opacity-45 ${
+                      confirmClear
+                        ? 'bg-red-600 text-white hover:bg-red-700'
+                        : 'text-red-600 hover:bg-red-50'
+                    }`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    <span>{confirmClear ? t('app.confirmClear') : t('app.clear')}</span>
                   </button>
                 </div>
               )}
             </div>
-
-            <StudioButton variant="secondary" size="sm" onClick={handleOpenPrint} title="Preview and print sheet">
-              <Printer className="h-3.5 w-3.5" />
-              <span>Print</span>
-            </StudioButton>
-
-            <StudioButton
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setImportError('');
-                setShowImport(true);
-              }}
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Import</span>
-            </StudioButton>
-
-            <StudioButton
-              variant={confirmClear ? 'danger' : 'outline-danger'}
-              size="sm"
-              onClick={handleClear}
-              disabled={furniture.length === 0}
-              title={confirmClear ? 'Click again to remove all furniture' : 'Clear all furniture'}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>{confirmClear ? 'Confirm?' : 'Clear'}</span>
-            </StudioButton>
           </div>
         </header>
 
-        <main className="flex min-h-0 flex-1 overflow-hidden">
-          {panels.catalog ? (
-            <Sidebar onCollapse={() => togglePanel('catalog')} />
-          ) : (
-            <PanelRail
-              side="left"
-              icon={<LayoutGrid className="h-4 w-4" />}
-              label="Catalog"
-              onExpand={() => togglePanel('catalog')}
-            />
+        <main className="relative flex min-h-0 flex-1 overflow-hidden">
+          {!isCompact && (
+            panels.catalog ? (
+              <Sidebar onCollapse={() => togglePanel('catalog')} />
+            ) : (
+              <PanelRail
+                side="left"
+                icon={<LayoutGrid className="h-4 w-4" />}
+                label={t('app.catalog')}
+                onExpand={() => togglePanel('catalog')}
+              />
+            )
           )}
+
           <Editor />
-          {panels.properties ? (
-            <PropertiesPanel onCollapse={() => togglePanel('properties')} />
-          ) : (
-            <PanelRail
-              side="right"
-              icon={<SlidersHorizontal className="h-4 w-4" />}
-              label="Inspector"
-              onExpand={() => togglePanel('properties')}
-            />
+
+          {!isCompact && (
+            panels.properties ? (
+              <PropertiesPanel onCollapse={() => togglePanel('properties')} />
+            ) : (
+              <PanelRail
+                side="right"
+                icon={<SlidersHorizontal className="h-4 w-4" />}
+                label={t('app.inspector')}
+                onExpand={() => togglePanel('properties')}
+              />
+            )
+          )}
+
+          {/* Tablet & Phone slide-over drawers / bottom sheet */}
+          {isCompact && mobileDrawer === 'catalog' && (
+            <div className="fixed inset-0 z-40 flex lg:hidden">
+              <div
+                className="absolute inset-0 bg-slate-950/40"
+                onClick={() => setMobileDrawer(null)}
+                aria-hidden="true"
+              />
+              <div
+                className={`relative z-10 flex h-full flex-col bg-white shadow-2xl ${
+                  isMobile
+                    ? 'w-full max-w-[340px] animate-drawer-left'
+                    : 'w-[320px] animate-drawer-left'
+                }`}
+              >
+                <Sidebar
+                  isDrawer
+                  onCollapse={() => setMobileDrawer(null)}
+                  onItemAdded={() => setMobileDrawer(null)}
+                />
+              </div>
+            </div>
+          )}
+
+          {isCompact && mobileDrawer === 'inspector' && (
+            <div className="fixed inset-0 z-40 flex lg:hidden">
+              <div
+                className="absolute inset-0 bg-slate-950/40"
+                onClick={() => setMobileDrawer(null)}
+                aria-hidden="true"
+              />
+              {isMobile ? (
+                <div className="animate-drawer-bottom relative z-10 mt-auto flex max-h-[80dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl pb-safe">
+                  <div className="flex justify-center pt-2 pb-1 shrink-0 bg-white">
+                    <span className="h-1 w-10 rounded-full bg-slate-300" aria-hidden="true" />
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto studio-scroll flex flex-col">
+                    <PropertiesPanel isDrawer onCollapse={() => setMobileDrawer(null)} />
+                  </div>
+                </div>
+              ) : (
+                <div className="animate-drawer-right relative z-10 ml-auto flex h-full w-[340px] max-w-[90vw] flex-col bg-white shadow-2xl">
+                  <PropertiesPanel isDrawer onCollapse={() => setMobileDrawer(null)} />
+                </div>
+              )}
+            </div>
           )}
         </main>
 
-        <Suspense fallback={null}>
-          {showHistory && (
-            <HistoryPanel show={showHistory} onHide={() => setShowHistory(false)} />
-          )}
+        {/* Thumb-zone bottom navigation bar for tablets & smartphones */}
+        {isCompact && (
+          <nav
+            aria-label={t('app.viewMode')}
+            className="grid h-[52px] shrink-0 grid-cols-4 border-t border-slate-200 bg-white pb-safe lg:hidden z-30"
+          >
+            <button
+              type="button"
+              onClick={() => setMobileDrawer((prev) => (prev === 'catalog' ? null : 'catalog'))}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                mobileDrawer === 'catalog'
+                  ? 'text-blue-700 bg-blue-50/60'
+                  : 'text-slate-600 active:bg-slate-100'
+              }`}
+            >
+              <LayoutGrid className="h-[18px] w-[18px]" />
+              <span className="truncate max-w-full px-1">{t('app.catalog')}</span>
+            </button>
 
-          {showLayouts && (
-            <SavedLayoutsModal
-              show={showLayouts}
-              onHide={() => setShowLayouts(false)}
-              onCountChange={setSavedLayoutsCount}
-              onNotice={showNotice}
-            />
-          )}
-        </Suspense>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('2d');
+                setMobileDrawer(null);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                mobileDrawer === null && viewMode === '2d'
+                  ? 'text-blue-700 bg-blue-50/60'
+                  : 'text-slate-600 active:bg-slate-100'
+              }`}
+            >
+              <Layers className="h-[18px] w-[18px]" />
+              <span className="truncate max-w-full px-1">{t('app.view2d')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('3d');
+                setMobileDrawer(null);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                mobileDrawer === null && viewMode === '3d'
+                  ? 'text-blue-700 bg-blue-50/60'
+                  : 'text-slate-600 active:bg-slate-100'
+              }`}
+            >
+              <Box className="h-[18px] w-[18px]" />
+              <span className="truncate max-w-full px-1">{t('app.view3d')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileDrawer((prev) => (prev === 'inspector' ? null : 'inspector'))}
+              className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
+                mobileDrawer === 'inspector'
+                  ? 'text-blue-700 bg-blue-50/60'
+                  : 'text-slate-600 active:bg-slate-100'
+              }`}
+            >
+              <span className="relative">
+                <SlidersHorizontal className="h-[18px] w-[18px]" />
+                {hasSelection && mobileDrawer !== 'inspector' && (
+                  <span className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-blue-600 ring-2 ring-white" aria-hidden="true" />
+                )}
+              </span>
+              <span className="truncate max-w-full px-1">{t('app.inspector')}</span>
+            </button>
+          </nav>
+        )}
+
+        <ErrorBoundary variant="silent" resetKey={`${showHistory}-${showLayouts}`}>
+          <Suspense fallback={null}>
+            {showHistory && (
+              <HistoryPanel show={showHistory} onHide={() => setShowHistory(false)} />
+            )}
+
+            {showLayouts && (
+              <SavedLayoutsModal
+                show={showLayouts}
+                onHide={() => setShowLayouts(false)}
+                onCountChange={setSavedLayoutsCount}
+                onNotice={showNotice}
+              />
+            )}
+          </Suspense>
+        </ErrorBoundary>
 
         <StudioModal
           show={showExport}
@@ -580,19 +934,19 @@ function App() {
           title={
             <>
               <FileJson className="h-4 w-4 text-slate-500" />
-              <span>Export Project (JSON)</span>
+              <span>{t('app.exportModalTitle')}</span>
             </>
           }
           footer={
             <>
-              <StudioButton onClick={() => setShowExport(false)}>Close</StudioButton>
+              <StudioButton onClick={() => setShowExport(false)}>{t('common.close')}</StudioButton>
               <StudioButton onClick={handleCopyJSON}>
                 <Copy className="h-3.5 w-3.5" />
-                <span>Copy</span>
+                <span>{t('common.copy')}</span>
               </StudioButton>
               <StudioButton variant="primary" onClick={handleDownloadJSON}>
                 <Download className="h-3.5 w-3.5" />
-                <span>Download .json</span>
+                <span>{t('app.downloadJson')}</span>
               </StudioButton>
             </>
           }
@@ -610,35 +964,37 @@ function App() {
           </div>
         </StudioModal>
 
-        <Suspense fallback={null}>
-          {showPrint && (
-            <PrintModal
-              show={showPrint}
-              onHide={() => setShowPrint(false)}
-              title={printTitle}
-              onTitleChange={setPrintTitle}
-              orientation={printOrientation}
-              onOrientationChange={setPrintOrientation}
-              includeRooms={printIncludeRooms}
-              onIncludeRoomsChange={setPrintIncludeRooms}
-              includeFurniture={printIncludeFurniture}
-              onIncludeFurnitureChange={setPrintIncludeFurniture}
-              previewImage={printPreviewImage}
-              loading={printLoading}
-              error={printError}
-              rooms={rooms}
-              furniture={furniture}
-              totalPrice={totalPrice}
-              viewMode={viewMode}
-              lightingMode={lightingMode}
-              shadowsEnabled={shadowsEnabled}
-              onDownloadPNG={handleDownloadPreviewPNG}
-              onDownloadPDF={() => handleExportPDF(printPreviewImage)}
-              onPrint={handlePrintNow}
-              busyAction={busyExport}
-            />
-          )}
-        </Suspense>
+        <ErrorBoundary variant="silent" resetKey={showPrint}>
+          <Suspense fallback={null}>
+            {showPrint && (
+              <PrintModal
+                show={showPrint}
+                onHide={() => setShowPrint(false)}
+                title={printTitle}
+                onTitleChange={setPrintTitle}
+                orientation={printOrientation}
+                onOrientationChange={setPrintOrientation}
+                includeRooms={printIncludeRooms}
+                onIncludeRoomsChange={setPrintIncludeRooms}
+                includeFurniture={printIncludeFurniture}
+                onIncludeFurnitureChange={setPrintIncludeFurniture}
+                previewImage={printPreviewImage}
+                loading={printLoading}
+                error={printError}
+                rooms={rooms}
+                furniture={furniture}
+                totalPrice={totalPrice}
+                viewMode={viewMode}
+                lightingMode={lightingMode}
+                shadowsEnabled={shadowsEnabled}
+                onDownloadPNG={handleDownloadPreviewPNG}
+                onDownloadPDF={() => handleExportPDF(printPreviewImage)}
+                onPrint={handlePrintNow}
+                busyAction={busyExport}
+              />
+            )}
+          </Suspense>
+        </ErrorBoundary>
 
         <StudioModal
           show={showImport}
@@ -647,21 +1003,21 @@ function App() {
           title={
             <>
               <FolderOpen className="h-4 w-4 text-slate-500" />
-              <span>Import Project (JSON)</span>
+              <span>{t('app.importModalTitle')}</span>
             </>
           }
           footer={
             <>
-              <StudioButton onClick={() => setShowImport(false)}>Cancel</StudioButton>
+              <StudioButton onClick={() => setShowImport(false)}>{t('common.cancel')}</StudioButton>
               <StudioButton variant="primary" onClick={handleImportJSON} disabled={!importText.trim()}>
-                Import
+                {t('app.import')}
               </StudioButton>
             </>
           }
         >
           <div className="space-y-3">
             <div className="space-y-1">
-              <label className="block text-xs font-medium text-slate-700">Load from file</label>
+              <label className="block text-xs font-medium text-slate-700">{t('app.loadFromFile')}</label>
               <input
                 type="file"
                 accept=".json,application/json"
@@ -670,7 +1026,7 @@ function App() {
               />
             </div>
             <div className="space-y-1">
-              <label className="block text-xs font-medium text-slate-700">Or paste JSON</label>
+              <label className="block text-xs font-medium text-slate-700">{t('app.orPasteJson')}</label>
               <StudioTextarea
                 rows={10}
                 value={importText}
@@ -678,7 +1034,7 @@ function App() {
                   setImportText(e.target.value);
                   setImportError('');
                 }}
-                placeholder="Paste your project JSON here…"
+                placeholder={t('app.pasteJsonPlaceholder')}
                 className="font-mono text-[11px] leading-relaxed"
               />
             </div>
@@ -688,7 +1044,7 @@ function App() {
       </div>
 
       {statusNotice && (
-        <div className="status-banner fixed bottom-4 right-4 z-[1060] max-w-sm shadow-lg rounded-md">
+        <div className="status-banner fixed bottom-16 inset-x-3 lg:inset-x-auto lg:bottom-4 lg:right-4 z-[1060] lg:max-w-sm shadow-lg rounded-md">
           <StudioAlert variant={statusNotice.variant} onClose={() => setStatusNotice(null)}>
             {statusNotice.text}
           </StudioAlert>
@@ -698,28 +1054,28 @@ function App() {
       <div className="print-sheet" aria-hidden="true">
         <style>{`@media print { @page { size: ${printOrientation}; margin: 12mm; } }`}</style>
         <div className="print-sheet-header">
-          <h1 className="print-sheet-title">{printTitle || 'Furniture Design Layout'}</h1>
+          <h1 className="print-sheet-title">{printTitle || t('app.printLayoutDefaultTitle')}</h1>
           <div className="print-sheet-meta">
-            Generated: {new Date().toLocaleString()} · View: {viewMode === '3d' ? '3D Perspective' : '2D Floor Plan'} · Lighting: {lightingMode === 'evening' ? 'Evening' : 'Day'} · Shadows: {shadowsEnabled ? 'On' : 'Off'} · Rooms: {rooms.length} · Items: {furniture.length}
+            {t('print.generated')}: {new Date().toLocaleString(locale)} · {viewMode === '3d' ? t('app.view3d') : t('app.view2d')} · {lightingMode === 'evening' ? t('editor.evening') : t('editor.day')} · {shadowsEnabled ? t('editor.shadows') : t('editor.noShadows')} · {t('print.roomsSummary')}: {rooms.length} · {t('print.items')}: {furniture.length}
           </div>
         </div>
 
         {printPreviewImage?.dataUrl && (
           <div className="print-sheet-image-box">
-            <img src={printPreviewImage.dataUrl} alt="Furniture design layout" className="print-sheet-image" />
+            <img src={printPreviewImage.dataUrl} alt={t('app.printLayoutDefaultTitle')} className="print-sheet-image" />
           </div>
         )}
 
         {printIncludeRooms && rooms.length > 0 && (
           <div className="print-sheet-section">
-            <h3>Rooms Summary</h3>
+            <h3>{t('print.roomsSummary')}</h3>
             <table className="print-sheet-table">
               <thead>
                 <tr>
-                  <th>Room</th>
-                  <th>Dimensions (W × D × H)</th>
-                  <th className="num">Floor Area</th>
-                  <th className="num">Items</th>
+                  <th>{t('print.room')}</th>
+                  <th>{t('print.dimensionsWDH')}</th>
+                  <th className="num">{t('print.floorArea')}</th>
+                  <th className="num">{t('print.items')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -731,7 +1087,7 @@ function App() {
                   }).length;
                   return (
                     <tr key={room.id || idx}>
-                      <td>{room.name || `Room ${idx + 1}`}</td>
+                      <td>{room.name || `${t('print.room')} ${idx + 1}`}</td>
                       <td>{room.width} × {room.depth} × {room.height} cm</td>
                       <td className="num">{formatAreaM2(room)} m²</td>
                       <td className="num">{roomItems}</td>
@@ -745,26 +1101,26 @@ function App() {
 
         {printIncludeFurniture && (
           <div className="print-sheet-section">
-            <h3>Furniture Schedule</h3>
+            <h3>{t('print.furnitureSchedule')}</h3>
             {furniture.length === 0 ? (
-              <p className="text-xs text-slate-500">No furniture items placed in the layout.</p>
+              <p className="text-xs text-slate-500">{t('print.noFurniture')}</p>
             ) : (
               <table className="print-sheet-table">
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>Item</th>
-                    <th>Dimensions (W × D × H)</th>
-                    <th>Position (X, Y)</th>
-                    <th className="num">Rotation</th>
-                    <th className="num">Price</th>
+                    <th>{t('print.item')}</th>
+                    <th>{t('print.dimensionsWDH')}</th>
+                    <th>{t('print.positionXY')}</th>
+                    <th className="num">{t('print.rotation')}</th>
+                    <th className="num">{t('print.price')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {furniture.map((item, idx) => (
                     <tr key={item.id || idx}>
                       <td>{idx + 1}</td>
-                      <td>{item.name || item.type || 'Item'}</td>
+                      <td>{item.name || item.type || t('print.item')}</td>
                       <td>{item.width} × {item.depth} × {item.height} cm</td>
                       <td>{Math.round(item.x)}, {Math.round(item.y)} cm</td>
                       <td className="num">{Math.round(normalizeRotation(item.rotation).y || 0)}°</td>
@@ -772,7 +1128,7 @@ function App() {
                     </tr>
                   ))}
                   <tr className="total-row">
-                    <td colSpan={5}>Total</td>
+                    <td colSpan={5}>{t('print.total')}</td>
                     <td className="num">${(Number(totalPrice) || 0).toFixed(2)}</td>
                   </tr>
                 </tbody>

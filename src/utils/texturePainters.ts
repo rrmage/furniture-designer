@@ -610,6 +610,414 @@ export function drawPlaster(ctx: CanvasRenderingContext2D, size: number, rand: R
   }
 }
 
+function drawChevron(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#e8e4dc');
+  const cols = 4;
+  const colW = size / cols;
+  const rowH = size / 8;
+  for (let r = -2; r < 10; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const dir = c % 2 === 0 ? 1 : -1;
+      const x0 = c * colW;
+      const y0 = r * rowH;
+      const slant = rowH * 0.65 * dir;
+      const lum = Math.round(218 + (rand() - 0.5) * 34);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x0 + colW, y0 + slant);
+      ctx.lineTo(x0 + colW, y0 + slant + rowH);
+      ctx.lineTo(x0, y0 + rowH);
+      ctx.closePath();
+      ctx.fillStyle = `rgb(${lum},${lum - 2},${lum - 5})`;
+      ctx.fill();
+
+      ctx.save();
+      ctx.clip();
+      for (let g = 0; g < 6; g += 1) {
+        const gy = y0 + (g / 6) * rowH;
+        ctx.beginPath();
+        ctx.moveTo(x0, gy);
+        ctx.lineTo(x0 + colW, gy + slant);
+        ctx.strokeStyle = `rgba(35,28,20,${(0.05 + rand() * 0.08).toFixed(3)})`;
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(28,22,16,0.34)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
+}
+
+function drawFlutedWood(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#b8b8b8');
+  const ribs = 16;
+  const pitch = size / ribs;
+  for (let i = 0; i < ribs; i += 1) {
+    const x = i * pitch;
+    const grad = ctx.createLinearGradient(x, 0, x + pitch, 0);
+    grad.addColorStop(0, '#5a5a5a');
+    grad.addColorStop(0.18, '#dcdcdc');
+    grad.addColorStop(0.5, '#f8f8f8');
+    grad.addColorStop(0.82, '#d2d2d2');
+    grad.addColorStop(1, '#525252');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, pitch, size);
+    for (let g = 0; g < 8; g += 1) {
+      const gx = x + rand() * pitch;
+      ctx.fillStyle = `rgba(30,25,20,${(0.04 + rand() * 0.06).toFixed(3)})`;
+      ctx.fillRect(gx, 0, 0.8, size);
+    }
+  }
+}
+
+function drawCharredWood(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#c8c8c8');
+  const planks = 6;
+  const pw = size / planks;
+  for (let p = 0; p < planks; p += 1) {
+    const x = p * pw;
+    const lum = Math.round(182 + (rand() - 0.5) * 40);
+    ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+    ctx.fillRect(x, 0, pw - 2, size);
+    ctx.fillStyle = '#404040';
+    ctx.fillRect(x + pw - 2, 0, 2, size);
+    for (let i = 0; i < 65; i += 1) {
+      const gx = x + rand() * (pw - 2);
+      const gy = rand() * size;
+      const gh = 8 + rand() * 34;
+      ctx.fillStyle = `rgba(20,20,20,${(0.12 + rand() * 0.24).toFixed(3)})`;
+      ctx.fillRect(gx, gy, 1.2 + rand() * 1.4, gh);
+    }
+  }
+  for (let i = 0; i < 1200; i += 1) {
+    ctx.fillStyle = `rgba(255,255,255,${(0.04 + rand() * 0.08).toFixed(3)})`;
+    ctx.fillRect(rand() * size, rand() * size, 1.5, 3);
+  }
+}
+
+function drawCalacatta(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#faf9f6');
+  for (let i = 0; i < 18; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 24 + rand() * 58;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(170,162,150,${(0.04 + rand() * 0.05).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(170,162,150,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  const drawGoldVein = (width: number, stroke: string) => {
+    let x = -10;
+    let y = rand() * size;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    while (x < size + 20) {
+      const nx = x + 22 + rand() * 34;
+      const ny = y + (rand() - 0.45) * 44;
+      ctx.quadraticCurveTo((x + nx) / 2, (y + ny) / 2 + (rand() - 0.5) * 26, nx, ny);
+      x = nx;
+      y = ny;
+    }
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  };
+  for (let i = 0; i < 4; i += 1) drawGoldVein(5 + rand() * 6, 'rgba(130,126,120,0.14)');
+  for (let i = 0; i < 6; i += 1) drawGoldVein(1.4 + rand() * 2.2, 'rgba(105,102,96,0.28)');
+  for (let i = 0; i < 4; i += 1) drawGoldVein(1 + rand() * 1.4, 'rgba(182,146,84,0.42)');
+}
+
+function drawSplitSlate(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#bcbcbc');
+  const rows = 8;
+  const rh = size / rows;
+  for (let r = 0; r < rows; r += 1) {
+    let x = 0;
+    while (x < size) {
+      const w = 36 + rand() * 56;
+      const lum = Math.round(180 + (rand() - 0.5) * 58);
+      ctx.fillStyle = `rgb(${lum},${lum + 2},${lum + 4})`;
+      ctx.fillRect(x + 1, r * rh + 1, w - 2, rh - 2);
+      for (let s = 0; s < 14; s += 1) {
+        const sy = r * rh + rand() * rh;
+        ctx.fillStyle = `rgba(30,34,38,${(0.05 + rand() * 0.14).toFixed(3)})`;
+        ctx.fillRect(x + 2, sy, w - 4, 1 + rand() * 2);
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fillRect(x + 1, r * rh + 1, w - 2, 1.5);
+      x += w;
+    }
+  }
+}
+
+function drawZellige(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#9da4a0');
+  const count = 6;
+  const step = size / count;
+  const grout = 2.2;
+  for (let y = 0; y < count; y += 1) {
+    for (let x = 0; x < count; x += 1) {
+      const lum = Math.round(212 + (rand() - 0.5) * 44);
+      const tx = x * step + grout / 2;
+      const ty = y * step + grout / 2;
+      const ts = step - grout;
+      ctx.fillStyle = `rgb(${lum - 6},${lum},${lum - 2})`;
+      ctx.fillRect(tx, ty, ts, ts);
+      const sheen = ctx.createLinearGradient(tx, ty, tx + ts, ty + ts);
+      sheen.addColorStop(0, `rgba(255,255,255,${(0.18 + rand() * 0.22).toFixed(3)})`);
+      sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
+      sheen.addColorStop(1, `rgba(0,0,0,${(0.08 + rand() * 0.12).toFixed(3)})`);
+      ctx.fillStyle = sheen;
+      ctx.fillRect(tx, ty, ts, ts);
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(tx + 1.5, ty + 1.5, ts - 3, ts - 3);
+    }
+  }
+}
+
+function drawHexagon(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#bcbcbc');
+  const r = size / 10;
+  const dx = r * 1.5;
+  const dy = r * Math.sqrt(3);
+  for (let col = -1; col < Math.ceil(size / dx) + 2; col += 1) {
+    for (let row = -1; row < Math.ceil(size / dy) + 2; row += 1) {
+      const cx = col * dx;
+      const cy = row * dy + (col % 2 === 0 ? 0 : dy / 2);
+      const lum = Math.round(236 + (rand() - 0.5) * 26);
+      ctx.beginPath();
+      for (let i = 0; i < 6; i += 1) {
+        const ang = (Math.PI / 3) * i;
+        const px = cx + (r - 1.6) * Math.cos(ang);
+        const py = cy + (r - 1.6) * Math.sin(ang);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+}
+
+function drawPorcelainGrid(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#9c9c9c');
+  const count = 8;
+  const step = size / count;
+  const grout = 2;
+  for (let y = 0; y < count; y += 1) {
+    for (let x = 0; x < count; x += 1) {
+      const lum = Math.round(240 + (rand() - 0.5) * 14);
+      ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+      ctx.fillRect(x * step + grout / 2, y * step + grout / 2, step - grout, step - grout);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillRect(x * step + grout / 2, y * step + grout / 2, step - grout, 1.2);
+    }
+  }
+}
+
+function drawBoucle(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#dedede');
+  for (let i = 0; i < 2400; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const rad = 1.6 + rand() * 3.4;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    const dark = rand() > 0.45;
+    ctx.fillStyle = dark
+      ? `rgba(60,55,48,${(0.08 + rand() * 0.14).toFixed(3)})`
+      : `rgba(255,255,255,${(0.35 + rand() * 0.35).toFixed(3)})`;
+    ctx.fill();
+  }
+}
+
+function drawTweed(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#e8e8e8');
+  const step = 8;
+  for (let y = -size; y < size * 2; y += step) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(size, y + size * 0.5);
+    ctx.strokeStyle = `rgba(35,35,35,${(0.14 + rand() * 0.1).toFixed(3)})`;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(0, y + size * 0.5);
+    ctx.lineTo(size, y);
+    ctx.strokeStyle = `rgba(255,255,255,${(0.3 + rand() * 0.25).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  for (let i = 0; i < 2400; i += 1) {
+    ctx.fillStyle = `rgba(0,0,0,${(0.03 + rand() * 0.08).toFixed(3)})`;
+    ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+  }
+}
+
+function drawAcousticFelt(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#5a5a5a');
+  const ribs = 14;
+  const pitch = size / ribs;
+  const w = pitch * 0.68;
+  for (let i = 0; i < ribs; i += 1) {
+    const x = i * pitch;
+    const lum = Math.round(212 + (rand() - 0.5) * 18);
+    ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+    ctx.fillRect(x, 0, w, size);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(x, 0, 1.5, size);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x + w - 1.5, 0, 1.5, size);
+  }
+  for (let i = 0; i < 3200; i += 1) {
+    const lum = Math.round(130 + rand() * 90);
+    ctx.fillStyle = `rgba(${lum},${lum},${lum},0.16)`;
+    ctx.fillRect(rand() * size, rand() * size, 1.4, 1.4);
+  }
+}
+
+function drawRibbedMetal(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#d4d4d4');
+  const ribs = 20;
+  const pitch = size / ribs;
+  for (let i = 0; i < ribs; i += 1) {
+    const x = i * pitch;
+    const grad = ctx.createLinearGradient(x, 0, x + pitch, 0);
+    grad.addColorStop(0, '#6c6c6c');
+    grad.addColorStop(0.28, '#f9f9f9');
+    grad.addColorStop(0.55, '#dcdcdc');
+    grad.addColorStop(0.85, '#929292');
+    grad.addColorStop(1, '#585858');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, pitch, size);
+  }
+  for (let i = 0; i < 420; i += 1) {
+    const y = rand() * size;
+    ctx.fillStyle = `rgba(255,255,255,${(0.04 + rand() * 0.08).toFixed(3)})`;
+    ctx.fillRect(0, y, size, 0.8);
+  }
+}
+
+function drawCorten(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#dcdcdc');
+  for (let i = 0; i < 110; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 12 + rand() * 44;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const dark = rand() > 0.4;
+    grad.addColorStop(0, dark ? `rgba(75,38,22,${(0.14 + rand() * 0.16).toFixed(3)})` : `rgba(220,130,65,${(0.12 + rand() * 0.14).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  for (let i = 0; i < 48; i += 1) {
+    const x = rand() * size;
+    ctx.fillStyle = `rgba(65,30,18,${(0.08 + rand() * 0.14).toFixed(3)})`;
+    ctx.fillRect(x, rand() * size * 0.4, 2 + rand() * 6, 40 + rand() * 140);
+  }
+  ctx.strokeStyle = 'rgba(40,25,18,0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(0, 0, size, size / 2);
+  ctx.strokeRect(0, size / 2, size, size / 2);
+}
+
+function drawVenetianPlaster(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#f4f2ee');
+  for (let i = 0; i < 55; i += 1) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rx = 20 + rand() * 58;
+    const ry = 10 + rand() * 34;
+    const rot = (rand() - 0.5) * 1.4;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, rx);
+    const tone = rand() > 0.5 ? 'rgba(255,255,255,0.45)' : 'rgba(130,122,110,0.14)';
+    grad.addColorStop(0, tone);
+    grad.addColorStop(1, 'rgba(130,122,110,0)');
+    ctx.fillStyle = grad;
+    ctx.scale(1, ry / rx);
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  for (let i = 0; i < 24; i += 1) {
+    ctx.beginPath();
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.arc(x, y, 22 + rand() * 44, rand() * Math.PI, rand() * Math.PI + 1.2);
+    ctx.strokeStyle = `rgba(95,88,78,${(0.06 + rand() * 0.08).toFixed(3)})`;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+}
+
+function drawLimewash(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#efefef');
+  for (let i = 0; i < 90; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 18 + rand() * 54;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const shade = rand() > 0.45 ? '115,108,98' : '255,255,255';
+    grad.addColorStop(0, `rgba(${shade},${(0.06 + rand() * 0.12).toFixed(3)})`);
+    grad.addColorStop(1, `rgba(${shade},0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  for (let i = 0; i < 160; i += 1) {
+    ctx.save();
+    ctx.translate(rand() * size, rand() * size);
+    ctx.rotate((rand() - 0.5) * 0.8);
+    ctx.fillStyle = `rgba(95,90,82,${(0.025 + rand() * 0.045).toFixed(3)})`;
+    ctx.fillRect(-20, -3, 40, 6);
+    ctx.restore();
+  }
+}
+
+function drawBoardConcrete(ctx: CanvasRenderingContext2D, size: number, rand: RandomFn) {
+  fillBase(ctx, size, '#e8e8e8');
+  const boards = 6;
+  const bh = size / boards;
+  for (let b = 0; b < boards; b += 1) {
+    const y = b * bh;
+    const lum = Math.round(224 + (rand() - 0.5) * 26);
+    ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+    ctx.fillRect(0, y, size, bh - 2);
+    ctx.fillStyle = '#848484';
+    ctx.fillRect(0, y + bh - 2, size, 2);
+    for (let g = 0; g < 16; g += 1) {
+      const gy = y + rand() * (bh - 2);
+      ctx.fillStyle = `rgba(60,60,60,${(0.03 + rand() * 0.06).toFixed(3)})`;
+      ctx.fillRect(0, gy, size, 0.9);
+    }
+    // Form-tie holes
+    for (const tx of [size * 0.25, size * 0.75]) {
+      ctx.beginPath();
+      ctx.arc(tx, y + bh / 2, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(55,55,55,0.45)';
+      ctx.fill();
+    }
+  }
+  for (let i = 0; i < 1500; i += 1) {
+    ctx.fillStyle = `rgba(40,40,40,${(0.02 + rand() * 0.06).toFixed(3)})`;
+    ctx.fillRect(rand() * size, rand() * size, 1.2, 1.2);
+  }
+}
+
 export const PAINTERS: Record<string, PatternPainter> = {
   wood: drawWood,
   brushed: drawBrushed,
@@ -634,11 +1042,28 @@ export const PAINTERS: Record<string, PatternPainter> = {
   carpet: drawCarpet,
   linen: drawLinen,
   plaster: drawPlaster,
+  chevron: drawChevron,
+  fluted_wood: drawFlutedWood,
+  charred_wood: drawCharredWood,
+  calacatta: drawCalacatta,
+  split_slate: drawSplitSlate,
+  zellige: drawZellige,
+  hexagon: drawHexagon,
+  porcelain_grid: drawPorcelainGrid,
+  boucle: drawBoucle,
+  tweed: drawTweed,
+  acoustic_felt: drawAcousticFelt,
+  ribbed_metal: drawRibbedMetal,
+  corten: drawCorten,
+  venetian_plaster: drawVenetianPlaster,
+  limewash: drawLimewash,
+  board_concrete: drawBoardConcrete,
 };
 
 export function getMaterialBumpScale(materialName: string): number {
   const textureDef = TEXTURES.find((t) => t.name === materialName);
   if (!textureDef) return 0;
+  if (typeof textureDef.bumpScale === 'number') return textureDef.bumpScale;
   switch (textureDef.pattern) {
     case 'wood':
     case 'fabric':
@@ -648,28 +1073,141 @@ export function getMaterialBumpScale(materialName: string): number {
     case 'slats':
     case 'cane':
     case 'carpet':
-      return 1.2;
+    case 'fluted_wood':
+    case 'charred_wood':
+    case 'split_slate':
+    case 'boucle':
+    case 'acoustic_felt':
+      return 1.25;
     case 'concrete':
     case 'granite':
     case 'travertine':
     case 'tile':
     case 'subway':
     case 'geometric':
-      return 0.8;
+    case 'chevron':
+    case 'zellige':
+    case 'hexagon':
+    case 'porcelain_grid':
+    case 'tweed':
+    case 'ribbed_metal':
+    case 'corten':
+    case 'board_concrete':
+      return 0.9;
     case 'terrazzo':
     case 'linen':
+    case 'limewash':
       return 0.55;
     case 'brushed':
     case 'metal':
-      return 0.35;
+    case 'venetian_plaster':
+      return 0.38;
     case 'marble':
+    case 'calacatta':
     case 'polished':
-      return 0.2;
+      return 0.22;
     case 'glass':
       return 0;
     default:
       return 0.25;
   }
+}
+
+/**
+ * Generates a tangent-space OpenGL normal map canvas from any grayscale/color source canvas or image
+ * using a 3×3 Sobel gradient operator. Seamless wrapping is preserved via modulo sampling.
+ */
+export function generateNormalCanvasFromSource(
+  source: HTMLCanvasElement | HTMLImageElement,
+  strength = 1.6,
+  targetSize = 256
+): HTMLCanvasElement {
+  const work = document.createElement('canvas');
+  work.width = targetSize;
+  work.height = targetSize;
+  const wCtx = work.getContext('2d');
+  if (!wCtx) return work;
+  wCtx.drawImage(source, 0, 0, targetSize, targetSize);
+
+  const srcData = wCtx.getImageData(0, 0, targetSize, targetSize).data;
+  const lum = new Float32Array(targetSize * targetSize);
+  for (let i = 0; i < targetSize * targetSize; i += 1) {
+    const idx = i * 4;
+    lum[i] = (0.299 * srcData[idx] + 0.587 * srcData[idx + 1] + 0.114 * srcData[idx + 2]) / 255;
+  }
+
+  const out = document.createElement('canvas');
+  out.width = targetSize;
+  out.height = targetSize;
+  const oCtx = out.getContext('2d');
+  if (!oCtx) return out;
+  const imgData = oCtx.createImageData(targetSize, targetSize);
+  const dst = imgData.data;
+
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % targetSize) + targetSize) % targetSize;
+    const wy = ((y % targetSize) + targetSize) % targetSize;
+    return lum[wy * targetSize + wx];
+  };
+
+  for (let y = 0; y < targetSize; y += 1) {
+    for (let x = 0; x < targetSize; x += 1) {
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+      const idx = (y * targetSize + x) * 4;
+      dst[idx] = Math.round(((-dx * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 1] = Math.round(((-dy * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 2] = Math.round(((dz * invLen) * 0.5 + 0.5) * 255);
+      dst[idx + 3] = 255;
+    }
+  }
+
+  oCtx.putImageData(imgData, 0, 0);
+  return out;
+}
+
+/**
+ * Generates a linear roughness variation map from a source canvas: recessed/dark seams read rougher
+ * while raised highlights retain a smoother specular response.
+ */
+export function generateRoughnessCanvasFromSource(
+  source: HTMLCanvasElement | HTMLImageElement,
+  contrast = 0.35,
+  targetSize = 256
+): HTMLCanvasElement {
+  const out = document.createElement('canvas');
+  out.width = targetSize;
+  out.height = targetSize;
+  const ctx = out.getContext('2d');
+  if (!ctx) return out;
+  ctx.drawImage(source, 0, 0, targetSize, targetSize);
+  const imgData = ctx.getImageData(0, 0, targetSize, targetSize);
+  const data = imgData.data;
+
+  for (let i = 0; i < data.length; i += 4) {
+    const lum = (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) / 255;
+    const rough = Math.max(0.35, Math.min(1, 1 - (lum - 0.5) * contrast));
+    const byte = Math.round(rough * 255);
+    data[i] = byte;
+    data[i + 1] = byte;
+    data[i + 2] = byte;
+    data[i + 3] = 255;
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return out;
 }
 
 export function drawHardwoodFloor(
@@ -832,6 +1370,49 @@ export function getSurfaceTextureDataUrl(surfaceId: string, kind: 'floor' | 'wal
 
   const dataUrl = canvas.toDataURL('image/png');
   surfaceDataUrlCache.set(key, dataUrl);
+  return dataUrl;
+}
+
+const furnitureDataUrlCache = new Map<string, string>();
+
+/**
+ * Generates a tinted thumbnail data URL for a furniture material swatch so UI pickers
+ * display real procedural grain/tile/weave patterns instead of flat color squares.
+ */
+export function getFurnitureTextureDataUrl(materialName: string): string {
+  const existing = furnitureDataUrlCache.get(materialName);
+  if (existing) return existing;
+
+  const def = TEXTURES.find((t) => t.name === materialName);
+  if (!def) return '';
+
+  const size = 128;
+  const patternCanvas = document.createElement('canvas');
+  patternCanvas.width = size;
+  patternCanvas.height = size;
+  const pCtx = patternCanvas.getContext('2d');
+  if (pCtx) {
+    const painter = PAINTERS[def.pattern] || drawSmooth;
+    painter(pCtx, size, mulberry32(hashString(def.name)));
+  }
+
+  const out = document.createElement('canvas');
+  out.width = size;
+  out.height = size;
+  const ctx = out.getContext('2d');
+  if (!ctx) return '';
+  ctx.fillStyle = def.color;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.drawImage(patternCanvas, 0, 0, size, size);
+  ctx.globalCompositeOperation = 'source-over';
+  if (def.transparent) {
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(0, 0, size, size);
+  }
+
+  const dataUrl = out.toDataURL('image/png');
+  furnitureDataUrlCache.set(materialName, dataUrl);
   return dataUrl;
 }
 

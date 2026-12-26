@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Box, Eye, Footprints, Glasses, Smartphone } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { StudioAlert, StudioButton, StudioModal } from './ui/StudioPrimitives';
 
 interface ARVRModalProps {
@@ -23,6 +24,7 @@ function ARVRModal({
   busyAction,
   error,
 }: ARVRModalProps) {
+  const t = useI18n((s) => s.t);
   const [xrSupport, setXrSupport] = useState({ checked: false, vr: false, ar: false });
 
   useEffect(() => {
@@ -58,11 +60,11 @@ function ARVRModal({
       title={
         <>
           <Glasses className="h-4 w-4 text-slate-500" />
-          <span>AR &amp; VR Viewing</span>
+          <span>{t('arvr.title')}</span>
         </>
       }
-      subtitle="Step inside your designed space at true scale, launch WebXR, or export 1:1 metre-scaled 3D models."
-      footer={<StudioButton variant="primary" onClick={onHide}>Close</StudioButton>}
+      subtitle={t('arvr.subtitle')}
+      footer={<StudioButton variant="primary" onClick={onHide}>{t('common.close')}</StudioButton>}
     >
       <div className="space-y-3">
         {error && <StudioAlert variant="danger">{error}</StudioAlert>}
@@ -71,17 +73,17 @@ function ARVRModal({
           <div className="space-y-1 max-w-lg">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
               <Footprints className="h-4 w-4 text-blue-700" />
-              <span>First-Person Walkthrough</span>
+              <span>{t('arvr.walkthroughTitle')}</span>
               <span aria-hidden="true" className="text-slate-300">·</span>
-              <span className="font-medium text-emerald-700">All devices</span>
+              <span className="font-medium text-emerald-700">{t('arvr.allDevices')}</span>
             </div>
             <p className="text-xs leading-relaxed text-slate-600">
-              Explore inside your room at eye level with enclosed walls and ceilings. Drag to look around, move with <strong className="font-semibold text-slate-800">WASD / Arrows</strong>, and press <strong className="font-semibold text-slate-800">Q / E</strong> to adjust height.
+              {t('arvr.walkthroughDesc')}
             </p>
           </div>
           <StudioButton variant="accent" size="md" onClick={onEnterWalkthrough}>
             <Eye className="h-3.5 w-3.5" />
-            <span>Enter Walkthrough</span>
+            <span>{t('arvr.enterWalkthrough')}</span>
           </StudioButton>
         </div>
 
@@ -90,21 +92,21 @@ function ARVRModal({
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="flex items-center gap-1.5 font-semibold text-slate-900">
                 <Glasses className="h-4 w-4 text-slate-500" />
-                <span>WebXR Headset (VR)</span>
+                <span>{t('arvr.vrTitle')}</span>
               </span>
               <span className={`text-[11px] font-medium ${xrSupport.vr ? 'text-emerald-700' : 'text-slate-400'}`}>
-                {!xrSupport.checked ? 'Checking…' : xrSupport.vr ? 'Supported' : 'No headset'}
+                {!xrSupport.checked ? t('arvr.checking') : xrSupport.vr ? t('arvr.supported') : t('arvr.noHeadset')}
               </span>
             </div>
             <p className="mt-1.5 mb-3 flex-1 text-xs leading-relaxed text-slate-500">
-              Immersive 1:1 VR session on WebXR headsets such as Meta Quest, Vision Pro, or PC VR browsers.
+              {t('arvr.vrDesc')}
             </p>
             <StudioButton
               variant={xrSupport.vr ? 'primary' : 'secondary'}
               disabled={!xrSupport.vr || Boolean(busyAction)}
               onClick={() => onEnterXR('immersive-vr')}
             >
-              {busyAction === 'vr' ? 'Starting VR…' : 'Launch VR Session'}
+              {busyAction === 'vr' ? t('arvr.startingVr') : t('arvr.launchVr')}
             </StudioButton>
           </div>
 
@@ -112,21 +114,21 @@ function ARVRModal({
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="flex items-center gap-1.5 font-semibold text-slate-900">
                 <Smartphone className="h-4 w-4 text-slate-500" />
-                <span>WebXR Live AR</span>
+                <span>{t('arvr.arTitle')}</span>
               </span>
               <span className={`text-[11px] font-medium ${xrSupport.ar ? 'text-emerald-700' : 'text-slate-400'}`}>
-                {!xrSupport.checked ? 'Checking…' : xrSupport.ar ? 'Supported' : 'Unavailable'}
+                {!xrSupport.checked ? t('arvr.checking') : xrSupport.ar ? t('arvr.supported') : t('arvr.unavailable')}
               </span>
             </div>
             <p className="mt-1.5 mb-3 flex-1 text-xs leading-relaxed text-slate-500">
-              Places your room over your camera feed at real-world metre scale on ARCore / WebXR devices.
+              {t('arvr.arDesc')}
             </p>
             <StudioButton
               variant={xrSupport.ar ? 'primary' : 'secondary'}
               disabled={!xrSupport.ar || Boolean(busyAction)}
               onClick={() => onEnterXR('immersive-ar')}
             >
-              {busyAction === 'ar' ? 'Starting AR…' : 'Launch Live AR'}
+              {busyAction === 'ar' ? t('arvr.startingAr') : t('arvr.launchAr')}
             </StudioButton>
           </div>
         </div>
@@ -135,18 +137,18 @@ function ARVRModal({
           <div className="space-y-1 max-w-md">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
               <Box className="h-4 w-4 text-slate-500" />
-              <span>Mobile AR Model Export (1:1 Scale)</span>
+              <span>{t('arvr.exportTitle')}</span>
             </div>
             <p className="text-xs leading-relaxed text-slate-500">
-              Export <strong className="font-semibold text-slate-700">.USDZ</strong> for Apple AR Quick Look or <strong className="font-semibold text-slate-700">.GLB</strong> for Android Scene Viewer and external 3D tools.
+              {t('arvr.exportDesc')}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <StudioButton disabled={Boolean(busyAction)} onClick={onExportUSDZ}>
-              {busyAction === 'usdz' ? 'Exporting…' : 'Download .USDZ'}
+              {busyAction === 'usdz' ? t('arvr.exporting') : t('arvr.downloadUsdz')}
             </StudioButton>
             <StudioButton disabled={Boolean(busyAction)} onClick={onExportGLB}>
-              {busyAction === 'glb' ? 'Exporting…' : 'Download .GLB'}
+              {busyAction === 'glb' ? t('arvr.exporting') : t('arvr.downloadGlb')}
             </StudioButton>
           </div>
         </div>

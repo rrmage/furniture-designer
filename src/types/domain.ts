@@ -14,6 +14,8 @@ export interface Point2D {
   y: number;
 }
 
+export type TextureWrapMode = 'repeat' | 'mirror';
+
 export interface RoomSurface {
   paletteId?: string;
   wallColor?: string | null;
@@ -21,7 +23,17 @@ export interface RoomSurface {
   floorTextureId?: string;
   wallTextureId?: string;
   floorTextureRepeat?: number;
+  floorTextureRotation?: number;
+  floorTextureWrap?: TextureWrapMode;
+  floorRoughness?: number;
+  floorMetalness?: number;
+  floorBumpScale?: number;
   wallTextureRepeat?: number;
+  wallTextureRotation?: number;
+  wallTextureWrap?: TextureWrapMode;
+  wallRoughness?: number;
+  wallMetalness?: number;
+  wallBumpScale?: number;
 }
 
 export interface Room {
@@ -63,6 +75,12 @@ export interface CustomTextureEntry {
   dataUrl: string;
   createdAt: number;
   blob?: Blob;
+  category?: string;
+  wrapMode?: TextureWrapMode;
+  defaultRoughness?: number;
+  defaultMetalness?: number;
+  defaultBumpScale?: number;
+  defaultRepeat?: number;
 }
 
 export interface CustomModelEntry {
@@ -107,10 +125,99 @@ export interface FurnitureItem {
   isPartition?: boolean;
   isPrimitive?: boolean;
   textureRepeat?: number;
+  textureRotation?: number;
+  textureWrapMode?: TextureWrapMode;
+  textureBumpScale?: number;
+  textureClearcoat?: number;
+  textureTint?: string | null;
   roughness?: number;
   metalness?: number;
   transparent?: boolean;
   opacity?: number;
+  customBuild?: CustomFurnitureSpec;
+}
+
+export type FastenerKind =
+  | 'confirmat'
+  | 'minifix'
+  | 'dowel'
+  | 'corner-bracket'
+  | 'hinge'
+  | 'drawer-slide'
+  | 'shelf-pin'
+  | 'wood-screw';
+
+export type FurniturePartKind =
+  | 'panel'
+  | 'shelf'
+  | 'leg'
+  | 'rail'
+  | 'rod'
+  | 'handle'
+  | 'drawer'
+  | 'door';
+
+export type FurniturePartMaterial =
+  | 'oak'
+  | 'walnut'
+  | 'birch'
+  | 'white-ldsp'
+  | 'graphite-ldsp'
+  | 'plywood'
+  | 'glass'
+  | 'steel'
+  | 'brass'
+  | 'matte-black';
+
+export interface CustomFurniturePart {
+  id: string;
+  name: string;
+  kind: FurniturePartKind;
+  shape: 'box' | 'cylinder';
+  /** Local center X in cm (0 = centered) */
+  x: number;
+  /** Local bottom Y in cm from floor (0 = on floor) */
+  y: number;
+  /** Local center Z in cm (0 = centered) */
+  z: number;
+  width: number;
+  height: number;
+  depth: number;
+  materialId: FurniturePartMaterial;
+  color: string;
+  rotX?: number;
+  rotY?: number;
+  rotZ?: number;
+  price?: number;
+}
+
+export interface CustomFurnitureJoint {
+  id: string;
+  partAId: string;
+  partBId: string;
+  fastener: FastenerKind;
+  quantity: number;
+}
+
+export interface CustomFurnitureSpec {
+  blueprintId?: string;
+  parts: CustomFurniturePart[];
+  joints: CustomFurnitureJoint[];
+  showFasteners?: boolean;
+  notes?: string;
+}
+
+export interface CustomFurnitureBlueprint {
+  id: string;
+  name: string;
+  description?: string;
+  width: number;
+  depth: number;
+  height: number;
+  price: number;
+  spec: CustomFurnitureSpec;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type OpeningKind = 'door' | 'double-door' | 'sliding-door' | 'opening' | 'window' | 'window-wide';

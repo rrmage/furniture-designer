@@ -76,6 +76,15 @@ export const cloneItem = (item: FurnitureItem): FurnitureItem => ({
   ...(item.rotation && typeof item.rotation === 'object'
     ? { rotation: { ...item.rotation } }
     : {}),
+  ...(item.customBuild
+    ? {
+        customBuild: {
+          ...item.customBuild,
+          parts: item.customBuild.parts.map((p) => ({ ...p })),
+          joints: item.customBuild.joints.map((j) => ({ ...j })),
+        },
+      }
+    : {}),
 });
 
 export const cloneMeasurement = (measurement: Measurement): Measurement => ({ ...measurement });

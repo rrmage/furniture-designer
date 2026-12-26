@@ -1,4 +1,5 @@
 import { Download, FileText, Loader2, Printer } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { type CapturedLayoutImage, formatAreaM2 } from '../utils/exportLayout';
 import { normalizeRotation } from '../utils/rotation';
 import {
@@ -61,6 +62,7 @@ function PrintModal({
   onPrint,
   busyAction,
 }: PrintModalProps) {
+  const t = useI18n((s) => s.t);
   return (
     <StudioModal
       show={show}
@@ -69,29 +71,29 @@ function PrintModal({
       title={
         <>
           <Printer className="h-4 w-4 text-slate-500" />
-          <span>Print &amp; Layout Sheet</span>
+          <span>{t('print.modalTitle')}</span>
         </>
       }
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-500">
-            If your browser blocks print dialogs in embedded frames, use Download PDF.
+            {t('print.iframeNote')}
           </span>
           <div className="flex items-center gap-1.5">
-            <StudioButton onClick={onHide}>Close</StudioButton>
+            <StudioButton onClick={onHide}>{t('common.close')}</StudioButton>
             <StudioButton
               onClick={onDownloadPNG}
               disabled={loading || !previewImage || Boolean(busyAction)}
             >
               <Download className="h-3.5 w-3.5" />
-              <span>{busyAction === 'png' ? 'Saving PNG…' : 'PNG'}</span>
+              <span>{busyAction === 'png' ? t('print.savingPng') : 'PNG'}</span>
             </StudioButton>
             <StudioButton
               onClick={onDownloadPDF}
               disabled={loading || !previewImage || Boolean(busyAction)}
             >
               <FileText className="h-3.5 w-3.5" />
-              <span>{busyAction === 'pdf' ? 'Generating…' : 'PDF'}</span>
+              <span>{busyAction === 'pdf' ? t('print.generatingPdf') : 'PDF'}</span>
             </StudioButton>
             <StudioButton
               variant="primary"
@@ -99,7 +101,7 @@ function PrintModal({
               disabled={loading || !previewImage || Boolean(busyAction)}
             >
               <Printer className="h-3.5 w-3.5" />
-              <span>Print</span>
+              <span>{t('print.printBtn')}</span>
             </StudioButton>
           </div>
         </div>
@@ -111,27 +113,27 @@ function PrintModal({
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
           <div className="md:col-span-5 space-y-1">
             <label htmlFor="print-layout-title" className="text-[11px] font-medium text-slate-600">
-              Sheet Title
+              {t('print.sheetTitle')}
             </label>
             <StudioInput
               id="print-layout-title"
               type="text"
               value={title}
               onChange={(e) => onTitleChange(e.target.value)}
-              placeholder="Furniture Design Layout"
+              placeholder={t('app.printLayoutDefaultTitle')}
             />
           </div>
           <div className="md:col-span-3 space-y-1">
             <label htmlFor="print-orientation" className="text-[11px] font-medium text-slate-600">
-              Orientation
+              {t('print.orientation')}
             </label>
             <StudioSelect
               id="print-orientation"
               value={orientation}
               onChange={(e) => onOrientationChange(e.target.value === 'portrait' ? 'portrait' : 'landscape')}
             >
-              <option value="landscape">Landscape</option>
-              <option value="portrait">Portrait</option>
+              <option value="landscape">{t('print.landscape')}</option>
+              <option value="portrait">{t('print.portrait')}</option>
             </StudioSelect>
           </div>
           <div className="md:col-span-4 space-y-1.5 text-xs text-slate-700 pb-0.5">
@@ -142,7 +144,7 @@ function PrintModal({
                 onChange={(e) => onIncludeRoomsChange(e.target.checked)}
                 className="rounded border-slate-300 text-slate-900 focus:ring-blue-600"
               />
-              <span>Include rooms summary</span>
+              <span>{t('print.includeRooms')}</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -151,7 +153,7 @@ function PrintModal({
                 onChange={(e) => onIncludeFurnitureChange(e.target.checked)}
                 className="rounded border-slate-300 text-slate-900 focus:ring-blue-600"
               />
-              <span>Include furniture schedule &amp; prices</span>
+              <span>{t('print.includeFurniture')}</span>
             </label>
           </div>
         </div>
@@ -160,7 +162,7 @@ function PrintModal({
           {loading ? (
             <div className="flex flex-col items-center justify-center gap-2 py-16 text-xs text-slate-500">
               <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
-              <span>Preparing layout preview…</span>
+              <span>{t('print.preparing')}</span>
             </div>
           ) : (
             <div
@@ -169,9 +171,15 @@ function PrintModal({
               }`}
             >
               <div className="border-b-2 border-slate-900 pb-2.5">
-                <div className="text-base font-bold text-slate-900">{title || 'Furniture Design Layout'}</div>
+                <div className="text-base font-bold text-slate-900">{title || t('app.printLayoutDefaultTitle')}</div>
                 <div className="text-[11px] text-slate-500">
-                  View: {viewMode === '3d' ? '3D' : '2D'} · Lighting: {lightingMode === 'evening' ? 'Evening' : 'Day'} · Shadows: {shadowsEnabled ? 'On' : 'Off'} · Rooms: {rooms.length} · Items: {furniture.length}
+                  {t('print.metaLine', {
+                    view: viewMode === '3d' ? '3D' : '2D',
+                    lighting: lightingMode === 'evening' ? t('editor.evening') : t('editor.day'),
+                    shadows: shadowsEnabled ? t('print.on') : t('print.off'),
+                    rooms: rooms.length,
+                    items: furniture.length,
+                  })}
                 </div>
               </div>
 
@@ -179,31 +187,31 @@ function PrintModal({
                 <div className="flex justify-center rounded border border-slate-200 bg-slate-50 p-2">
                   <img
                     src={previewImage.dataUrl}
-                    alt="Layout preview"
+                    alt={t('print.previewAlt')}
                     className="max-h-[340px] w-auto object-contain"
                   />
                 </div>
               ) : (
                 <div className="rounded border border-dashed border-slate-200 bg-slate-50 py-10 text-center text-xs text-slate-400">
-                  Preview unavailable
+                  {t('print.previewUnavailable')}
                 </div>
               )}
 
               {includeRooms && rooms.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-xs font-semibold text-slate-900">Rooms Summary</div>
+                  <div className="text-xs font-semibold text-slate-900">{t('print.roomsSummary')}</div>
                   <table className="w-full border-collapse text-[11px] tabular-nums">
                     <thead>
                       <tr className="bg-slate-900 text-white text-left">
-                        <th className="px-2.5 py-1.5 font-semibold">Room</th>
-                        <th className="px-2.5 py-1.5 font-semibold">Dimensions</th>
-                        <th className="px-2.5 py-1.5 font-semibold text-right">Area</th>
+                        <th className="px-2.5 py-1.5 font-semibold">{t('print.room')}</th>
+                        <th className="px-2.5 py-1.5 font-semibold">{t('print.dimensions')}</th>
+                        <th className="px-2.5 py-1.5 font-semibold text-right">{t('print.area')}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {rooms.map((room, idx) => (
                         <tr key={room.id || idx}>
-                          <td className="px-2.5 py-1.5 text-slate-800">{room.name || `Room ${idx + 1}`}</td>
+                          <td className="px-2.5 py-1.5 text-slate-800">{room.name || `${t('print.room')} ${idx + 1}`}</td>
                           <td className="px-2.5 py-1.5 font-mono text-slate-600">{room.width}×{room.depth}×{room.height} cm</td>
                           <td className="px-2.5 py-1.5 font-mono text-right text-slate-800">{formatAreaM2(room)} m²</td>
                         </tr>
@@ -215,32 +223,32 @@ function PrintModal({
 
               {includeFurniture && (
                 <div className="space-y-1.5">
-                  <div className="text-xs font-semibold text-slate-900">Furniture Schedule</div>
+                  <div className="text-xs font-semibold text-slate-900">{t('print.furnitureSchedule')}</div>
                   {furniture.length === 0 ? (
-                    <div className="text-[11px] text-slate-400">No furniture placed in the layout.</div>
+                    <div className="text-[11px] text-slate-400">{t('print.noFurnitureModal')}</div>
                   ) : (
                     <table className="w-full border-collapse text-[11px] tabular-nums">
                       <thead>
                         <tr className="bg-slate-900 text-white text-left">
                           <th className="px-2.5 py-1.5 font-semibold">#</th>
-                          <th className="px-2.5 py-1.5 font-semibold">Item</th>
-                          <th className="px-2.5 py-1.5 font-semibold">Dimensions</th>
-                          <th className="px-2.5 py-1.5 font-semibold text-right">Yaw</th>
-                          <th className="px-2.5 py-1.5 font-semibold text-right">Price</th>
+                          <th className="px-2.5 py-1.5 font-semibold">{t('print.item')}</th>
+                          <th className="px-2.5 py-1.5 font-semibold">{t('print.dimensions')}</th>
+                          <th className="px-2.5 py-1.5 font-semibold text-right">{t('print.yaw')}</th>
+                          <th className="px-2.5 py-1.5 font-semibold text-right">{t('print.price')}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
                         {furniture.map((item, idx) => (
                           <tr key={item.id || idx}>
                             <td className="px-2.5 py-1.5 font-mono text-slate-500">{idx + 1}</td>
-                            <td className="px-2.5 py-1.5 text-slate-800">{item.name || item.type || 'Item'}</td>
+                            <td className="px-2.5 py-1.5 text-slate-800">{item.name || item.type || t('print.item')}</td>
                             <td className="px-2.5 py-1.5 font-mono text-slate-600">{item.width}×{item.depth}×{item.height} cm</td>
                             <td className="px-2.5 py-1.5 font-mono text-right text-slate-600">{Math.round(normalizeRotation(item.rotation).y || 0)}°</td>
                             <td className="px-2.5 py-1.5 font-mono text-right text-slate-800">${(Number(item.price) || 0).toFixed(2)}</td>
                           </tr>
                         ))}
                         <tr className="bg-slate-100 font-semibold text-slate-900">
-                          <td colSpan={4} className="px-2.5 py-1.5">Total</td>
+                          <td colSpan={4} className="px-2.5 py-1.5">{t('print.total')}</td>
                           <td className="px-2.5 py-1.5 font-mono text-right">${(Number(totalPrice) || 0).toFixed(2)}</td>
                         </tr>
                       </tbody>

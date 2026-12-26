@@ -299,10 +299,13 @@ export const deleteSavedLayout = async (id: string): Promise<SavedLayoutEntry[]>
   return listSavedLayouts();
 };
 
-export const formatSavedTimestamp = (timestamp: number | null | undefined): string => {
+export const formatSavedTimestamp = (
+  timestamp: number | null | undefined,
+  locale?: string
+): string => {
   if (!timestamp) return '';
   try {
-    return new Date(timestamp).toLocaleString(undefined, {
+    return new Date(timestamp).toLocaleString(locale || undefined, {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',

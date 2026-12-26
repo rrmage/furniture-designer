@@ -168,6 +168,17 @@ export const resolveRoomPalette = ({
   };
 };
 
+const clampOptional = (value: unknown, min: number, max: number, step = 0.01): number | undefined => {
+  if (value === undefined || value === null || value === '') return undefined;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return undefined;
+  const clamped = Math.max(min, Math.min(max, n));
+  return Math.round(clamped / step) * step;
+};
+
+const normalizeWrapMode = (value: unknown): 'repeat' | 'mirror' | undefined =>
+  value === 'mirror' || value === 'repeat' ? value : undefined;
+
 export const normalizeRoomSurface = (raw: unknown): RoomSurface | null => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const src = raw as Record<string, unknown>;
@@ -192,12 +203,35 @@ export const normalizeRoomSurface = (raw: unknown): RoomSurface | null => {
   if (typeof src.wallTextureId === 'string' && src.wallTextureId.trim()) {
     out.wallTextureId = src.wallTextureId.trim();
   }
-  if (src.floorTextureRepeat !== undefined && Number.isFinite(Number(src.floorTextureRepeat))) {
-    out.floorTextureRepeat = Math.max(1, Math.min(8, Math.round(Number(src.floorTextureRepeat) * 2) / 2));
-  }
-  if (src.wallTextureRepeat !== undefined && Number.isFinite(Number(src.wallTextureRepeat))) {
-    out.wallTextureRepeat = Math.max(1, Math.min(6, Math.round(Number(src.wallTextureRepeat) * 2) / 2));
-  }
+  const fRep = clampOptional(src.floorTextureRepeat, 0.5, 10, 0.5);
+  if (fRep !== undefined) out.floorTextureRepeat = fRep;
+  const wRep = clampOptional(src.wallTextureRepeat, 0.5, 10, 0.5);
+  if (wRep !== undefined) out.wallTextureRepeat = wRep;
+
+  const fRot = clampOptional(src.floorTextureRotation, 0, 360, 1);
+  if (fRot !== undefined) out.floorTextureRotation = fRot;
+  const wRot = clampOptional(src.wallTextureRotation, 0, 360, 1);
+  if (wRot !== undefined) out.wallTextureRotation = wRot;
+
+  const fWrap = normalizeWrapMode(src.floorTextureWrap);
+  if (fWrap) out.floorTextureWrap = fWrap;
+  const wWrap = normalizeWrapMode(src.wallTextureWrap);
+  if (wWrap) out.wallTextureWrap = wWrap;
+
+  const fRough = clampOptional(src.floorRoughness, 0, 1, 0.01);
+  if (fRough !== undefined) out.floorRoughness = fRough;
+  const wRough = clampOptional(src.wallRoughness, 0, 1, 0.01);
+  if (wRough !== undefined) out.wallRoughness = wRough;
+
+  const fMetal = clampOptional(src.floorMetalness, 0, 1, 0.01);
+  if (fMetal !== undefined) out.floorMetalness = fMetal;
+  const wMetal = clampOptional(src.wallMetalness, 0, 1, 0.01);
+  if (wMetal !== undefined) out.wallMetalness = wMetal;
+
+  const fBump = clampOptional(src.floorBumpScale, 0, 3, 0.05);
+  if (fBump !== undefined) out.floorBumpScale = fBump;
+  const wBump = clampOptional(src.wallBumpScale, 0, 3, 0.05);
+  if (wBump !== undefined) out.wallBumpScale = wBump;
 
   return Object.keys(out).length > 0 ? out : null;
 };
@@ -226,7 +260,17 @@ export interface ResolvedRoomSurface {
   floorTextureId: string;
   wallTextureId: string;
   floorTextureRepeat: number;
+  floorTextureRotation: number;
+  floorTextureWrap: 'repeat' | 'mirror';
+  floorRoughness?: number;
+  floorMetalness?: number;
+  floorBumpScale?: number;
   wallTextureRepeat: number;
+  wallTextureRotation: number;
+  wallTextureWrap: 'repeat' | 'mirror';
+  wallRoughness?: number;
+  wallMetalness?: number;
+  wallBumpScale?: number;
 }
 
 export const resolveRoomSurface = (
@@ -284,13 +328,8 @@ export const resolveRoomSurface = (
     builtInWallIds
   );
 
-  const floorTextureRepeat = Number.isFinite(Number(s.floorTextureRepeat))
-    ? Math.max(1, Math.min(8, Number(s.floorTextureRepeat)))
-    : (defaults.floorTextureRepeat ?? 3);
-
-  const wallTextureRepeat = Number.isFinite(Number(s.wallTextureRepeat))
-    ? Math.max(1, Math.min(6, Number(s.wallTextureRepeat)))
-    : (defaults.wallTextureRepeat ?? 2);
+  const floorTextureRepeat = clampOptional(s.floorTextureRepeat, 0.5, 10, 0.5) ?? (defaults.floorTextureRepeat ?? 3);
+  const wallTextureRepeat = clampOptional(s.wallTextureRepeat, 0.5, 10, 0.5) ?? (defaults.wallTextureRepeat ?? 2);
 
   return {
     paletteId,
@@ -306,6 +345,16 @@ export const resolveRoomSurface = (
     floorTextureId,
     wallTextureId,
     floorTextureRepeat,
+    floorTextureRotation: clampOptional(s.floorTextureRotation, 0, 360, 1) ?? 0,
+    floorTextureWrap: normalizeWrapMode(s.floorTextureWrap) ?? 'repeat',
+    floorRoughness: clampOptional(s.floorRoughness, 0, 1, 0.01),
+    floorMetalness: clampOptional(s.floorMetalness, 0, 1, 0.01),
+    floorBumpScale: clampOptional(s.floorBumpScale, 0, 3, 0.05),
     wallTextureRepeat,
+    wallTextureRotation: clampOptional(s.wallTextureRotation, 0, 360, 1) ?? 0,
+    wallTextureWrap: normalizeWrapMode(s.wallTextureWrap) ?? 'repeat',
+    wallRoughness: clampOptional(s.wallRoughness, 0, 1, 0.01),
+    wallMetalness: clampOptional(s.wallMetalness, 0, 1, 0.01),
+    wallBumpScale: clampOptional(s.wallBumpScale, 0, 3, 0.05),
   };
 };

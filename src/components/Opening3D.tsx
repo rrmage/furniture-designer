@@ -2,6 +2,7 @@ import { type ReactElement, useEffect, useMemo, useState } from 'react';
 import { type ThreeEvent, useThree } from '@react-three/fiber';
 import { Edges, Html, Line } from '@react-three/drei';
 import * as THREE from 'three';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore } from '../store/useStore';
 import type { ArchitecturalOpening } from '../types/domain';
 import { resolveOpeningTransform } from '../utils/architecture';
@@ -37,7 +38,18 @@ function Opening3D({ opening, isSelected }: Opening3DProps) {
     lightingMode,
     showDimensions,
     selectOpening,
-  } = useStore();
+  } = useStore(
+    useShallow((s) => ({
+      rooms: s.rooms,
+      furniture: s.furniture,
+      renderMode: s.renderMode,
+      editMode: s.editMode,
+      walkthroughMode: s.walkthroughMode,
+      lightingMode: s.lightingMode,
+      showDimensions: s.showDimensions,
+      selectOpening: s.selectOpening,
+    }))
+  );
   const { gl } = useThree();
   const [hovered, setHovered] = useState(false);
 

@@ -371,7 +371,7 @@ export const exportSceneToUSDZ = async (
 
   try {
     const arrayBuffer = await exporter.parseAsync(exportGroup);
-    const blob = new Blob([arrayBuffer], { type: 'model/vnd.usdz+zip' });
+    const blob = new Blob([new Uint8Array(arrayBuffer)], { type: 'model/vnd.usdz+zip' });
     const url = URL.createObjectURL(blob);
     downloadFile(url, filename);
     setTimeout(() => URL.revokeObjectURL(url), 1500);

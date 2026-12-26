@@ -10,6 +10,8 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import { captureLayoutImage, formatAreaM2 } from '../utils/exportLayout';
 import { getActiveRoom, getRoomsBounds } from '../utils/rooms';
@@ -74,7 +76,19 @@ function createCompactThumbnailBlob(dataUrl: string | null | undefined, maxW = 3
 }
 
 function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayoutsModalProps) {
-  const { rooms, activeRoomId, furniture, viewMode, exportToJSON, importFromJSON, getTotalPrice } = useStore();
+  const { rooms, activeRoomId, furniture, viewMode, exportToJSON, importFromJSON, getTotalPrice } = useStore(
+    useShallow((s) => ({
+      rooms: s.rooms,
+      activeRoomId: s.activeRoomId,
+      furniture: s.furniture,
+      viewMode: s.viewMode,
+      exportToJSON: s.exportToJSON,
+      importFromJSON: s.importFromJSON,
+      getTotalPrice: s.getTotalPrice,
+    }))
+  );
+  const t = useI18n((s) => s.t);
+  const locale = useI18n((s) => s.locale);
   const [layouts, setLayouts] = useState<SavedLayoutEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(null);
@@ -137,8 +151,8 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
     setEditingId(null);
     setLoading(true);
     const defaultLabel = rooms.length > 1
-      ? `${activeRoom?.name || 'Layout'} (${rooms.length} rooms)`
-      : (activeRoom?.name || 'My Layout');
+      ? t('layouts.defaultMultiName', { name: activeRoom?.name || t('layouts.defaultName'), count: rooms.length })
+      : (activeRoom?.name || t('layouts.defaultName'));
     setLayoutName(defaultLabel);
 
     (async () => {
@@ -153,7 +167,7 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
         onCountChange?.(loaded.length);
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Could not read saved layouts from browser IndexedDB.');
+          setError(err instanceof Error ? err.message : t('layouts.readError'));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -184,7 +198,7 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
   const handleSave = async (overwriteEntry: SavedLayoutEntry | null = null) => {
     const nameToSave = overwriteEntry ? overwriteEntry.name : layoutName;
     if (!nameToSave.trim()) {
-      setError('Please enter a name for your layout.');
+      setError(t('layouts.enterName'));
       return;
     }
     setError('');
@@ -208,12 +222,12 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
       onNotice?.(
         'success',
         overwriteEntry
-          ? `Updated saved layout "${result.entry.name}"`
-          : `Saved layout "${result.entry.name}" to IndexedDB`
+          ? t('layouts.updatedNotice', { name: result.entry.name })
+          : t('layouts.savedNotice', { name: result.entry.name })
       );
       if (!overwriteEntry) setLayoutName('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save layout.');
+      setError(err instanceof Error ? err.message : t('layouts.saveError'));
     } finally {
       setBusyId('');
     }
@@ -225,13 +239,13 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
     try {
       const payload = entry.payload ?? await getSavedLayoutPayload(entry.id);
       if (!payload || (typeof payload !== 'string' && typeof payload !== 'object')) {
-        throw new Error('Saved layout data is missing.');
+        throw new Error(t('layouts.missingPayload'));
       }
       importFromJSON(payload as string | Record<string, unknown>);
-      onNotice?.('success', `Loaded layout "${entry.name}" (press Ctrl+Z to undo)`);
+      onNotice?.('success', t('layouts.loadedNotice', { name: entry.name }));
       onHide();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load this saved layout.');
+      setError(err instanceof Error ? err.message : t('layouts.loadError'));
     } finally {
       setBusyId('');
     }
@@ -246,7 +260,7 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
       setEditingId(null);
       setEditingName('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not rename layout.');
+      setError(err instanceof Error ? err.message : t('layouts.renameError'));
     } finally {
       setBusyId('');
     }
@@ -262,7 +276,7 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
       setConfirmDeleteId(null);
       refreshStorageInfo();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete layout.');
+      setError(err instanceof Error ? err.message : t('layouts.deleteError'));
     } finally {
       setBusyId('');
     }
@@ -276,7 +290,7 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
       title={
         <>
           <Bookmark className="h-4 w-4 text-slate-500" />
-          <span>Saved Layouts</span>
+          <span>{t('layouts.title')}</span>
           <span className="font-mono text-xs font-normal text-slate-400 tabular-nums">
             {layouts.length}
           </span>
@@ -286,10 +300,15 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
         <div className="flex w-full items-center justify-between gap-2">
           <span className="text-[11px] text-slate-500 font-mono tabular-nums">
             {storageInfo
-              ? `IndexedDB: ${formatBytes(storageInfo.usage ?? 0)}${storageInfo.quota ? ` / ${formatBytes(storageInfo.quota)}` : ''}`
-              : 'Stored locally in browser IndexedDB'}
+              ? (storageInfo.quota
+                  ? t('layouts.storageQuota', {
+                      used: formatBytes(storageInfo.usage ?? 0),
+                      quota: formatBytes(storageInfo.quota),
+                    })
+                  : t('layouts.storageIndexedDb', { used: formatBytes(storageInfo.usage ?? 0) }))
+              : t('layouts.storageLocalNote')}
           </span>
-          <StudioButton variant="primary" onClick={onHide}>Close</StudioButton>
+          <StudioButton variant="primary" onClick={onHide}>{t('common.close')}</StudioButton>
         </div>
       }
     >
@@ -298,14 +317,14 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
 
         <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 space-y-1.5">
           <label htmlFor="saved-layout-name" className="block text-xs font-semibold text-slate-800">
-            Save Current Floorplan &amp; Layout
+            {t('layouts.saveHeading')}
           </label>
           <div className="flex items-center gap-2">
             <StudioInput
               id="saved-layout-name"
               type="text"
               maxLength={60}
-              placeholder="e.g., Cozy Living Room v2"
+              placeholder={t('layouts.namePlaceholder')}
               value={layoutName}
               onChange={(e) => setLayoutName(e.target.value)}
               onKeyDown={(e) => {
@@ -322,11 +341,11 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
               onClick={() => handleSave(null)}
             >
               <Save className="h-3.5 w-3.5" />
-              <span>{busyId === 'new' ? 'Saving…' : 'Save'}</span>
+              <span>{busyId === 'new' ? t('layouts.saving') : t('layouts.save')}</span>
             </StudioButton>
           </div>
           <p className="text-[11px] text-slate-500 tabular-nums">
-            Saves {rooms.length} room{rooms.length === 1 ? '' : 's'}, {furniture.length} item{furniture.length === 1 ? '' : 's'}, measurements, palette, and custom textures.
+            {t('layouts.saveIncludes', { rooms: rooms.length, items: furniture.length })}
           </p>
         </div>
 
@@ -335,7 +354,7 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <StudioInput
               type="search"
-              placeholder="Search saved layouts…"
+              placeholder={t('layouts.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-8"
@@ -346,13 +365,13 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
         {loading ? (
           <div className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 py-10 text-xs text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Loading saved layouts…</span>
+            <span>{t('layouts.loading')}</span>
           </div>
         ) : filteredLayouts.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/50 py-10 text-center text-xs text-slate-500">
             {layouts.length === 0
-              ? 'No saved layouts yet. Enter a name above to save your design.'
-              : 'No saved layouts match your search.'}
+              ? t('layouts.empty')
+              : t('layouts.emptySearch')}
           </div>
         ) : (
           <div className="space-y-2">
@@ -388,10 +407,10 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
                           className="h-7"
                         />
                         <StudioButton variant="primary" size="xs" disabled={Boolean(busyId)} onClick={() => handleRenameSubmit(entry.id)}>
-                          Save
+                          {t('layouts.save')}
                         </StudioButton>
                         <StudioButton size="xs" onClick={() => setEditingId(null)}>
-                          Cancel
+                          {t('common.cancel')}
                         </StudioButton>
                       </div>
                     ) : (
@@ -399,10 +418,15 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
                     )}
 
                     <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                      {entry.roomCount} room{entry.roomCount === 1 ? '' : 's'} · {entry.itemCount} item{entry.itemCount === 1 ? '' : 's'} · {entry.totalAreaM2} m² · ${(Number(entry.totalPrice) || 0).toFixed(0)}
+                      {t('layouts.metaSummary', {
+                        rooms: entry.roomCount,
+                        items: entry.itemCount,
+                        area: entry.totalAreaM2,
+                        price: (Number(entry.totalPrice) || 0).toFixed(0),
+                      })}
                     </div>
                     <div className="text-[10px] text-slate-400">
-                      Updated {formatSavedTimestamp(entry.updatedAt)}
+                      {t('layouts.updatedAt', { time: formatSavedTimestamp(entry.updatedAt, locale) })}
                     </div>
                   </div>
 
@@ -414,16 +438,16 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
                       onClick={() => handleLoad(entry)}
                     >
                       <FolderOpen className="h-3 w-3" />
-                      <span>Load</span>
+                      <span>{t('layouts.load')}</span>
                     </StudioButton>
                     <StudioButton
                       size="xs"
                       disabled={Boolean(busyId)}
                       onClick={() => handleSave(entry)}
-                      title="Overwrite with current layout"
+                      title={t('layouts.updateTitle')}
                     >
                       <RefreshCw className="h-3 w-3" />
-                      <span>{busyId === entry.id ? 'Saving…' : 'Update'}</span>
+                      <span>{busyId === entry.id ? t('layouts.saving') : t('layouts.update')}</span>
                     </StudioButton>
                     <button
                       type="button"
@@ -432,8 +456,8 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
                         setEditingId(entry.id);
                         setEditingName(entry.name);
                       }}
-                      title="Rename layout"
-                      aria-label="Rename layout"
+                      title={t('layouts.renameTitle')}
+                      aria-label={t('layouts.renameTitle')}
                       className="rounded-md border border-slate-200 bg-white p-1 text-slate-500 hover:bg-slate-50 hover:text-slate-900 transition-colors"
                     >
                       <Pencil className="h-3 w-3" />
@@ -445,15 +469,15 @@ function SavedLayoutsModal({ show, onHide, onCountChange, onNotice }: SavedLayou
                         disabled={Boolean(busyId)}
                         onClick={() => handleDelete(entry.id)}
                       >
-                        Confirm
+                        {t('layouts.confirmDelete')}
                       </StudioButton>
                     ) : (
                       <button
                         type="button"
                         disabled={Boolean(busyId)}
                         onClick={() => setConfirmDeleteId(entry.id)}
-                        title="Delete saved layout"
-                        aria-label="Delete saved layout"
+                        title={t('layouts.deleteTitle')}
+                        aria-label={t('layouts.deleteTitle')}
                         className="rounded-md border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50 transition-colors"
                       >
                         <Trash2 className="h-3 w-3" />

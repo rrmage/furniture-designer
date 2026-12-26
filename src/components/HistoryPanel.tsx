@@ -10,6 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import type { HistoryEntry, HistoryResultEntry } from '../types/domain';
+import { useShallow } from 'zustand/react/shallow';
+import { type TranslationKey, useI18n } from '../i18n';
 import { useStore } from '../store/useStore';
 import {
   HISTORY_STATUS,
@@ -24,38 +26,36 @@ interface HistoryNotice {
   text: string;
 }
 
-const formatTime = (timestamp: number): string => {
+const formatTime = (timestamp: number, locale?: string): string => {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], {
+  return date.toLocaleTimeString(locale || undefined, {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
   });
 };
 
-const plural = (count: number, one: string, many: string): string =>
-  `${count} ${count === 1 ? one : many}`;
-
 const getStatusInfo = (
   entry: HistoryEntry,
-  result: HistoryResultEntry | undefined
+  result: HistoryResultEntry | undefined,
+  t: (key: TranslationKey) => string
 ): { text: string; className: string; title?: string } => {
   if (entry.status === HISTORY_STATUS.UNDONE) {
-    return { text: 'Undone', className: 'text-slate-500' };
+    return { text: t('history.statusUndone'), className: 'text-slate-500' };
   }
   if (entry.status === HISTORY_STATUS.REVERTED) {
-    return { text: 'Reverted', className: 'text-amber-700' };
+    return { text: t('history.statusReverted'), className: 'text-amber-700' };
   }
   if (result && !result.effective) {
     return {
-      text: 'No effect',
+      text: t('history.statusNoEffect'),
       className: 'text-slate-400',
-      title: result.reasonLabel || 'This edit no longer changes the project.',
+      title: result.reasonLabel || t('history.noEffectDefault'),
     };
   }
-  return { text: 'Active', className: 'text-emerald-700' };
+  return { text: t('history.statusActive'), className: 'text-emerald-700' };
 };
 
 interface HistoryPanelProps {
@@ -67,7 +67,21 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
   const {
     historyBase, historyEntries, interactionActive,
     undo, redo, revertHistoryEntry, restoreHistoryEntry, deleteHistoryEntry, clearHistory,
-  } = useStore();
+  } = useStore(
+    useShallow((s) => ({
+      historyBase: s.historyBase,
+      historyEntries: s.historyEntries,
+      interactionActive: s.interactionActive,
+      undo: s.undo,
+      redo: s.redo,
+      revertHistoryEntry: s.revertHistoryEntry,
+      restoreHistoryEntry: s.restoreHistoryEntry,
+      deleteHistoryEntry: s.deleteHistoryEntry,
+      clearHistory: s.clearHistory,
+    }))
+  );
+  const t = useI18n((s) => s.t);
+  const locale = useI18n((s) => s.locale);
   const [notice, setNotice] = useState<HistoryNotice | null>(null);
 
   useEffect(() => {
@@ -86,13 +100,11 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
   const undoneCount = historyEntries.filter((e) => e.status === HISTORY_STATUS.UNDONE).length;
 
   const busyNotice = () => {
-    setNotice({ variant: 'warning', text: 'Finish dragging before changing the history.' });
+    setNotice({ variant: 'warning', text: t('history.busyNotice') });
   };
 
-  const skippedSuffix = (count: number) =>
-    count > 0
-      ? ` ${plural(count, 'later edit', 'later edits')} now ${count === 1 ? 'has' : 'have'} no effect.`
-      : '';
+  const skippedText = (count: number) =>
+    count > 0 ? t('history.laterSkipped', { count }) : '';
 
   const handleRevert = (entry: HistoryEntry) => {
     const res = revertHistoryEntry(entry.id);
@@ -100,12 +112,18 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
     if (!res.changed) {
       setNotice({
         variant: 'info',
-        text: `“${entry.label}” was reverted, but a later edit overrides it.`,
+        text: t('history.revertOverridden', { label: entry.label }),
       });
     } else if ((res.laterSkipped ?? 0) > 0) {
-      setNotice({ variant: 'info', text: `Reverted “${entry.label}”.${skippedSuffix(res.laterSkipped ?? 0)}` });
+      setNotice({
+        variant: 'info',
+        text: t('history.revertedWithSkipped', {
+          label: entry.label,
+          skipped: skippedText(res.laterSkipped ?? 0),
+        }),
+      });
     } else {
-      setNotice({ variant: 'success', text: `Reverted “${entry.label}”. All other edits remain intact.` });
+      setNotice({ variant: 'success', text: t('history.revertedClean', { label: entry.label }) });
     }
   };
 
@@ -113,11 +131,17 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
     const res = restoreHistoryEntry(entry.id);
     if (!res.ok) return busyNotice();
     if (!res.changed) {
-      setNotice({ variant: 'info', text: `“${entry.label}” was restored, but a later edit already sets the same value.` });
+      setNotice({ variant: 'info', text: t('history.restoreSame', { label: entry.label }) });
     } else if ((res.laterSkipped ?? 0) > 0) {
-      setNotice({ variant: 'info', text: `Restored “${entry.label}”.${skippedSuffix(res.laterSkipped ?? 0)}` });
+      setNotice({
+        variant: 'info',
+        text: t('history.restoredWithSkipped', {
+          label: entry.label,
+          skipped: skippedText(res.laterSkipped ?? 0),
+        }),
+      });
     } else {
-      setNotice({ variant: 'success', text: `Restored “${entry.label}”.` });
+      setNotice({ variant: 'success', text: t('history.restoredClean', { label: entry.label }) });
     }
   };
 
@@ -128,22 +152,28 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
       setNotice({
         variant: 'info',
         text: res.status === HISTORY_STATUS.UNDONE
-          ? `Discarded undone edit “${entry.label}”.`
-          : `Removed reverted edit “${entry.label}”.`,
+          ? t('history.discardedUndone', { label: entry.label })
+          : t('history.removedReverted', { label: entry.label }),
       });
     } else if (!res.changed) {
-      setNotice({ variant: 'info', text: `Removed “${entry.label}”, though a later edit overrides it.` });
+      setNotice({ variant: 'info', text: t('history.removedOverridden', { label: entry.label }) });
     } else if ((res.laterSkipped ?? 0) > 0) {
-      setNotice({ variant: 'info', text: `Removed “${entry.label}”.${skippedSuffix(res.laterSkipped ?? 0)}` });
+      setNotice({
+        variant: 'info',
+        text: t('history.removedWithSkipped', {
+          label: entry.label,
+          skipped: skippedText(res.laterSkipped ?? 0),
+        }),
+      });
     } else {
-      setNotice({ variant: 'success', text: `Removed and reverted “${entry.label}”.` });
+      setNotice({ variant: 'success', text: t('history.removedClean', { label: entry.label }) });
     }
   };
 
   const handleClearHistory = () => {
     const res = clearHistory();
     if (!res.ok) return busyNotice();
-    setNotice({ variant: 'info', text: 'History cleared. Your current layout is now the starting point.' });
+    setNotice({ variant: 'info', text: t('history.clearedNotice') });
   };
 
   const rows = historyEntries.map((entry, index) => ({ entry, index })).reverse();
@@ -156,7 +186,7 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
       title={
         <>
           <History className="h-4 w-4 text-slate-500" />
-          <span>Edit History</span>
+          <span>{t('history.title')}</span>
           {historyEntries.length > 0 && (
             <span className="font-mono text-xs font-normal text-slate-400 tabular-nums">
               {historyEntries.length}
@@ -164,30 +194,34 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
           )}
         </>
       }
-      subtitle="Undo/Redo steps in order. Revert removes only a single edit while keeping everything else."
+      subtitle={t('history.subtitle')}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-slate-500 tabular-nums">
             {historyEntries.length > 0
-              ? `${appliedCount} active · ${revertedCount} reverted · ${undoneCount} undone`
-              : 'Nothing to undo yet'}
+              ? t('history.summaryCounts', {
+                  applied: appliedCount,
+                  reverted: revertedCount,
+                  undone: undoneCount,
+                })
+              : t('history.nothingToUndo')}
           </span>
           <div className="flex items-center gap-1.5">
             <StudioButton
               onClick={() => { setNotice(null); undo(); }}
               disabled={!undoEntry || interactionActive}
-              title={undoEntry ? `Undo: ${undoEntry.label} (Ctrl+Z)` : 'Nothing to undo'}
+              title={undoEntry ? t('app.undoLabel', { label: undoEntry.label }) : t('app.nothingToUndo')}
             >
               <Undo2 className="h-3.5 w-3.5" />
-              <span>Undo</span>
+              <span>{t('app.undo')}</span>
             </StudioButton>
             <StudioButton
               onClick={() => { setNotice(null); redo(); }}
               disabled={!redoEntry || interactionActive}
-              title={redoEntry ? `Redo: ${redoEntry.label} (Ctrl+Y)` : 'Nothing to redo'}
+              title={redoEntry ? t('app.redoLabel', { label: redoEntry.label }) : t('app.nothingToRedo')}
             >
               <Redo2 className="h-3.5 w-3.5" />
-              <span>Redo</span>
+              <span>{t('app.redo')}</span>
             </StudioButton>
             <StudioButton
               variant="outline-danger"
@@ -195,10 +229,10 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
               disabled={historyEntries.length === 0 || interactionActive}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Clear</span>
+              <span>{t('history.clear')}</span>
             </StudioButton>
             <StudioButton variant="primary" onClick={onHide}>
-              Close
+              {t('common.close')}
             </StudioButton>
           </div>
         </div>
@@ -213,17 +247,17 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
 
         {historyEntries.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-200 px-4 py-10 text-center">
-            <p className="text-xs font-medium text-slate-600">No edits yet</p>
+            <p className="text-xs font-medium text-slate-600">{t('history.emptyTitle')}</p>
             <p className="mt-1 text-[11px] text-slate-400">
-              Add, move, resize, or restyle items — every change is tracked here.
+              {t('history.emptyHint')}
             </p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
             {rows.map(({ entry, index }) => {
               const result = results[String(entry.id)];
-              const status = getStatusInfo(entry, result);
-              const time = formatTime(entry.timestamp);
+              const status = getStatusInfo(entry, result, t);
+              const time = formatTime(entry.timestamp, locale);
               const isApplied = entry.status === HISTORY_STATUS.APPLIED;
               const isReverted = entry.status === HISTORY_STATUS.REVERTED;
               const isUndone = entry.status === HISTORY_STATUS.UNDONE;
@@ -253,7 +287,7 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
                       <span className={`font-medium ${status.className}`} title={status.title}>
                         {status.text}
                       </span>
-                      {isUndone && <span>· Use Redo to reapply</span>}
+                      {isUndone && <span>· {t('history.redoHint')}</span>}
                     </div>
                   </div>
 
@@ -263,10 +297,10 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
                         size="xs"
                         onClick={() => handleRevert(entry)}
                         disabled={interactionActive}
-                        title="Revert only this edit"
+                        title={t('history.revertTitle')}
                       >
                         <RotateCcw className="h-3 w-3" />
-                        <span>Revert</span>
+                        <span>{t('history.revert')}</span>
                       </StudioButton>
                     )}
                     {isReverted && (
@@ -274,17 +308,17 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
                         size="xs"
                         onClick={() => handleRestore(entry)}
                         disabled={interactionActive}
-                        title="Restore this edit"
+                        title={t('history.restoreTitle')}
                       >
                         <RotateCw className="h-3 w-3" />
-                        <span>Restore</span>
+                        <span>{t('history.restore')}</span>
                       </StudioButton>
                     )}
                     <button
                       type="button"
                       onClick={() => handleDelete(entry)}
                       disabled={interactionActive}
-                      aria-label={`Remove “${entry.label}” from history`}
+                      aria-label={t('history.removeAria', { label: entry.label })}
                       className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-40"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -296,7 +330,7 @@ function HistoryPanel({ show, onHide }: HistoryPanelProps) {
 
             <div className="flex items-center gap-2 bg-slate-50/80 px-3 py-2 text-[11px] text-slate-500">
               <Flag className="h-3.5 w-3.5 text-slate-400" />
-              <span>Starting point before the oldest edit in this list</span>
+              <span>{t('history.baseline')}</span>
             </div>
           </div>
         )}

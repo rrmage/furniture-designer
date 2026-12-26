@@ -44,7 +44,8 @@ export const captureLayoutImage = async ({
   const svg = document.querySelector<SVGSVGElement>('.canvas-container svg');
   if (!svg) throw new Error('2D floor plan view not found.');
 
-  const viewBox = (svg.getAttribute('viewBox') || `0 0 ${bounds.width} ${bounds.depth}`)
+  const fullViewBox = svg.getAttribute('data-full-viewbox') || svg.getAttribute('viewBox') || `0 0 ${bounds.width} ${bounds.depth}`;
+  const viewBox = fullViewBox
     .split(/\s+/)
     .map(Number);
   const width = Math.max(1, viewBox[2] || bounds.width || 500);
@@ -52,6 +53,7 @@ export const captureLayoutImage = async ({
   const bg = svg.style?.background || getComputedStyle(svg).backgroundColor || '#eef1f4';
 
   const clone = svg.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute('viewBox', fullViewBox);
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   clone.setAttribute('width', String(width * scale));
   clone.setAttribute('height', String(height * scale));
